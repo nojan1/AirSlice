@@ -471,6 +471,13 @@ screenshots).
   or removed; when sliced it turns Queued in place (`auto_queue` cleared, `events::sliced` still sent). `dequeue` clears
   `auto_queue`; `start_next` and the printer card skip items still slicing; `recover` drops places whose job isn't
   Queued/Sliced (slicing interrupted by a restart).
+- Colours in matching: `mapping::suggest_with` matches by material only (colour is a tie-break). `jobs::suggest_for` adds
+  `mapping::check_colours` for slots without a pinned tray: tray vs the *project's* colour (`jobs::design_colours`, since a
+  slice made with trays records their colours) ΔE > `colors::SAME_COLOUR` (35) → warning "No yellow PLA is loaded…",
+  `complete` false (queue not ok, automatic starts refuse; the page asks, then sends the shown mapping). Pinned trays
+  (chosen before slicing: tray picker, print_file colours) aren't checked. `slice_all` gives plates other than the shown
+  one only the trays that hold the slot's colour (`trays_for_other_plates`); the picker fills every slot with the nearest
+  tray, so before 2026-12-12 an unloaded yellow went to white on every plate.
 - Queue groups: `jobs::queue_group` = the printer profile (`machine_profile`) of the
   item's printer; positions, moves, `start_next` and the card's count are per group.
   Printer setup lives in Settings → Printers (`PrinterSettings`, `#/settings/printers/<id|new>`
