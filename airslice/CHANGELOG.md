@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.4.11
+
+- Fixed: a colour that isn't loaded was matched to any tray with the same material, so a yellow part could come out white, and "slice all" copied that choice to every plate. A tray far from the model's colour no longer counts as a match: the print says which colour is missing, asks before starting, and other plates only get trays holding their colour.
+- Clear queue: empties the queue for one printer type in one go.
+- Missing filament is a small ⚠ you tap (or hover) for the details, instead of long red text.
+- The queue shows the colours each print needs, with missing ones marked, and a "Not loaded" line per printer type.
+- The printer status opens as an overlay over the page you're on, closed with its handle or a swipe down.
+- Several printers: the print page shows a line per printer (two plus "+N more" past three), and the overlay switches printers with tabs or a sideways swipe.
+
 ## 0.4.10
 
 - Starting a queued print now opens it first: its trays and print options are shown as saved and can be changed (for example after swapping spools between prints), then it starts on a free printer of its type, or the changes are saved for later. Picking trays that need a new slice keeps its place in the queue.
