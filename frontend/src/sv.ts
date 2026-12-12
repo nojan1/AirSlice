@@ -929,4 +929,5 @@ export const sv: Record<string, string> = {
   "Queue cleared": "Kön är tömd",
   "Remove the 1 print from the {0} queue? It stays sliced in the history.": "Ta bort utskriften ur {0}-kön? Den finns kvar slicad i historiken.",
   "Remove all {0} prints from the {1} queue? They stay sliced in the history.": "Ta bort alla {0} utskrifter ur {1}-kön? De finns kvar slicade i historiken.",
+  "Filament not loaded": "Filament saknas",
 };

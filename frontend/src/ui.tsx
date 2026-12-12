@@ -142,6 +142,51 @@ export function trayLabel(t: Tray): string {
   return tr("AMS {0}{1}", [unit, (t.slot ?? 0) + 1]);
 }
 
+/** A small warning sign: hover shows what it means, a tap opens it. Safe
+ * inside a link (the tap doesn't follow it). */
+export function WarnTip({ lines, label }: { lines: string[]; label?: string }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const close = (e: Event) => {
+      if (!ref.current?.contains(e.target as Node)) setOpen(false);
+    };
+    document.addEventListener("pointerdown", close);
+    return () => document.removeEventListener("pointerdown", close);
+  }, [open]);
+  if (!lines.length) return null;
+  const text = lines.join("\n");
+  const stop = (e: { preventDefault: () => void; stopPropagation: () => void }) => {
+    e.preventDefault();
+    e.stopPropagation();
+  };
+  return (
+    <span className="warn-tip" ref={ref}>
+      <button
+        type="button"
+        className="warn-tip-btn"
+        title={text}
+        aria-label={label ?? text}
+        aria-expanded={open}
+        onClick={(e) => {
+          stop(e);
+          setOpen(!open);
+        }}
+      >
+        ⚠
+      </button>
+      {open && (
+        <span className="warn-tip-pop" role="tooltip" onClick={stop}>
+          {lines.map((l) => (
+            <span key={l}>{l}</span>
+          ))}
+        </span>
+      )}
+    </span>
+  );
+}
+
 export function Notice({ tone = "", children }: { tone?: "" | "err" | "warn" | "ok"; children: ReactNode }) {
   return <div className={`notice ${tone}`} role={tone === "err" ? "alert" : undefined}>{children}</div>;
 }

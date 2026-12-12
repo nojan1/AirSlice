@@ -5,7 +5,7 @@ import { CollectionPicker } from "./CollectionsView";
 import { PrintControls } from "./PrintersView";
 import { TrayPicker, TraysSheet, loadedTrays, money, plateName, roughCost, useCostSettings, usePlates, usePrinterSpools } from "./Trays";
 import { TweakPicker, cleanTweaks, describeTweaks } from "./Tweaks";
-import { CameraView, Notice, Sheet, Spool, fmtLeft, trayLabel, fmtDuration, fmtMinutes, isBusy, printerState, toast, usePoll, remoteImg } from "./ui";
+import { CameraView, Notice, Sheet, Spool, WarnTip, fmtLeft, trayLabel, fmtDuration, fmtMinutes, isBusy, printerState, toast, usePoll, remoteImg } from "./ui";
 import { locale, tr } from "./i18n";
 import { FilamentNotices, useFilamentCheck } from "./FilamentCheck";
 import { FileRow, ModelPanel, SOURCE_NAMES, shortModel } from "./ModelView";
@@ -1527,7 +1527,10 @@ function PrintOptions({ job, printers, onChange }: { job: Job; printers: Printer
 
       {manyFiles ? (
         <>
-          <h2 style={{ marginBottom: 2 }}>{tr("Files on this plate")}</h2>
+          <h2 style={{ marginBottom: 2 }}>
+            {tr("Files on this plate")}
+            <WarnTip lines={job.suggestion?.warnings ?? []} />
+          </h2>
           <p className="faint small" style={{ margin: "0 0 10px" }}>{tr("Tap a file to choose its filament. That choice applies to that file only.")}</p>
           {files.map((file, i) => (
             <FileCard
@@ -1544,15 +1547,13 @@ function PrintOptions({ job, printers, onChange }: { job: Job; printers: Printer
         </>
       ) : (
         <>
-          <h2>{tr("Filament")}</h2>
+          <h2>
+            {tr("Filament")}
+            <WarnTip lines={job.suggestion?.warnings ?? []} />
+          </h2>
           {used.length === 0 ? <p className="muted">The slicer didn't report filament use; the printer will use what's loaded.</p> : <div className="panel" style={{ padding: "4px 16px" }}>{filamentRows(files[0])}</div>}
         </>
       )}
-      {job.suggestion?.warnings.map((w) => (
-        <Notice key={w} tone="warn">
-          {w}
-        </Notice>
-      ))}
       {printer && (
         <p className="faint small" style={{ margin: "8px 0 0" }}>
           {tr("Wrong spool, or a tray changed?")}{" "}

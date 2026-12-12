@@ -4,7 +4,7 @@ import { api } from "./api";
 import type { FtpDataMode, JobRef, MachineProfile, Printer, ProfileChoices, QueueEntry, Tray } from "./types";
 import { TraysSheet, loadedTrays, usePlates } from "./Trays";
 import { filamentWarnings, useFilamentCheck } from "./FilamentCheck";
-import { BOOT_SECS, bootState, CameraView, Notice, Sheet, fmtLeft, Spool, fmtDuration, isBusy, printerState, timeAgo, toast, trayLabel, usePoll, remoteImg } from "./ui";
+import { BOOT_SECS, bootState, CameraView, Notice, Sheet, WarnTip, fmtLeft, Spool, fmtDuration, isBusy, printerState, timeAgo, toast, trayLabel, usePoll, remoteImg } from "./ui";
 import { lang, locale, tr } from "./i18n";
 
 const SPEEDS: [number, string][] = [
@@ -598,15 +598,14 @@ function QueuePanel({ printer, queue }: { printer: Printer; queue: QueueEntry[] 
           {next.slicing ? (
             <span className="small faint">{next.progress ? tr("Slicing… {0} %", [next.progress.percent]) : tr("Slicing…")}</span>
           ) : (
-            <span className={`small ${next.filament_ok ? "faint" : "queue-warn"}`}>
-              {next.filament_ok ? fmtDuration(next.prediction_secs) : tr("Filament not loaded — tap to choose trays")}
+            <span className="small faint">
+              {fmtDuration(next.prediction_secs)}
+              <WarnTip
+                label={tr("Filament not loaded")}
+                lines={[...(next.filament_ok ? [] : next.filament_warnings?.length ? next.filament_warnings : [tr("Filament not loaded — tap to choose trays")]), ...warnings]}
+              />
             </span>
           )}
-          {warnings.map((w) => (
-            <span key={w} className="small queue-warn">
-              {w}
-            </span>
-          ))}
         </span>
       </a>
       {free && !next.slicing && (

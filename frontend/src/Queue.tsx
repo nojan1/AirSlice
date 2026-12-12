@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { api } from "./api";
 import type { Printer, QueueEntry } from "./types";
-import { fmtDuration, isBusy, remoteImg, toast, usePoll } from "./ui";
+import { WarnTip, fmtDuration, isBusy, remoteImg, toast, usePoll } from "./ui";
 import { money } from "./Trays";
 import { tr } from "./i18n";
 
@@ -106,9 +106,9 @@ export function QueueBoard({ printers }: { printers: Printer[] | null }) {
                         {fmtDuration(q.prediction_secs)}
                         {q.weight_g ? `, ${Math.round(q.weight_g)} g` : ""}
                         {q.cost ? `, ≈\u00a0${money(q.cost)}` : ""}
+                        {!q.filament_ok && <WarnTip label={tr("Filament not loaded")} lines={q.filament_warnings?.length ? q.filament_warnings : [tr("Filament not loaded — tap to choose trays")]} />}
                       </div>
                     )}
-                    {!q.slicing && !q.filament_ok && <div className="queue-warn">{q.filament_warnings?.length ? q.filament_warnings.join(" ") : tr("Filament not loaded — tap to choose trays")}</div>}
                   </a>
                   <div className="queue-actions">
                     <button className="btn ghost small" aria-label={tr("Move {0} up", [q.title])} disabled={busy || i === 0} onClick={() => act(() => api.post(`queue/${q.id}/move`, { direction: "up" }))}>
