@@ -404,10 +404,8 @@ label.field > small { display: block; color: var(--ink-3); font-size: 13px; marg
   color: var(--warn); font-size: 15px; line-height: 1; border-radius: var(--radius-s);
 }
 .warn-tip-btn:focus-visible { outline: 2px solid var(--focus); }
-.warn-tip-pop.left { left: -8px; }
-.warn-tip-pop.right { right: -8px; }
 .warn-tip-pop {
-  position: absolute; z-index: 30; top: calc(100% + 4px); width: min(260px, calc(100vw - 32px));
+  position: fixed; z-index: 30;
   display: flex; flex-direction: column; gap: 6px; padding: 10px 12px;
   background: var(--panel); color: var(--ink); border: 1px solid var(--line); border-radius: var(--radius-s);
   box-shadow: 0 6px 20px rgb(0 0 0 / 0.18); font-size: 13px; font-weight: 500; line-height: 1.35; white-space: normal; cursor: default;

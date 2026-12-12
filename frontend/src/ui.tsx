@@ -146,16 +146,23 @@ export function trayLabel(t: Tray): string {
  * inside a link (the tap doesn't follow it). */
 export function WarnTip({ lines, label }: { lines: string[]; label?: string }) {
   const [open, setOpen] = useState(false);
-  // Opens towards the side with room, so it stays on a phone's screen.
-  const [side, setSide] = useState<"left" | "right">("left");
+  // Placed on the screen itself, kept inside its edges (a phone is narrow).
+  const [at, setAt] = useState<{ left: number; top: number; width: number }>({ left: 8, top: 0, width: 260 });
   const ref = useRef<HTMLSpanElement>(null);
   useEffect(() => {
     if (!open) return;
     const close = (e: Event) => {
       if (!ref.current?.contains(e.target as Node)) setOpen(false);
     };
+    const shut = () => setOpen(false);
     document.addEventListener("pointerdown", close);
-    return () => document.removeEventListener("pointerdown", close);
+    window.addEventListener("scroll", shut, true);
+    window.addEventListener("resize", shut);
+    return () => {
+      document.removeEventListener("pointerdown", close);
+      window.removeEventListener("scroll", shut, true);
+      window.removeEventListener("resize", shut);
+    };
   }, [open]);
   if (!lines.length) return null;
   const text = lines.join("\n");
@@ -174,14 +181,17 @@ export function WarnTip({ lines, label }: { lines: string[]; label?: string }) {
         onClick={(e) => {
           stop(e);
           const r = ref.current?.getBoundingClientRect();
-          if (r) setSide(r.left + 270 > window.innerWidth ? "right" : "left");
+          if (r) {
+            const width = Math.min(260, window.innerWidth - 16);
+            setAt({ width, top: r.bottom + 4, left: Math.max(8, Math.min(r.left - 8, window.innerWidth - width - 8)) });
+          }
           setOpen(!open);
         }}
       >
         ⚠
       </button>
       {open && (
-        <span className={`warn-tip-pop ${side}`} role="tooltip" onClick={stop}>
+        <span className="warn-tip-pop" role="tooltip" onClick={stop} style={{ left: at.left, top: at.top, width: at.width }}>
           {lines.map((l) => (
             <span key={l}>{l}</span>
           ))}
