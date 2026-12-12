@@ -66,6 +66,16 @@ export function QueueBoard({ printers }: { printers: Printer[] | null }) {
                 {total ? `, ${fmtDuration(total)}` : ""}
                 {totalCost ? `, ≈\u00a0${money(totalCost)}` : ""}
               </span>
+              <button
+                className="btn ghost small"
+                disabled={busy}
+                onClick={() =>
+                  window.confirm(items.length === 1 ? tr("Remove the 1 print from the {0} queue? It stays sliced in the history.", [groupName(g)]) : tr("Remove all {0} prints from the {1} queue? They stay sliced in the history.", [items.length, groupName(g)])) &&
+                  act(() => api.del(`queue?group=${encodeURIComponent(g)}`), tr("Queue cleared"))
+                }
+              >
+                {tr("Clear queue")}
+              </button>
             </div>
             <p className="faint small" style={{ margin: "2px 0 8px" }}>
               {free.length

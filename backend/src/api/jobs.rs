@@ -554,6 +554,19 @@ pub async fn queue(State(state): State<Shared>, Query(q): Query<QueueQuery>) -> 
     Json(out)
 }
 
+#[derive(Deserialize)]
+pub struct ClearQuery {
+    /// The printer type (`group` in the queue list); everything when left out.
+    #[serde(default)]
+    group: Option<String>,
+}
+
+/// Empty the queue, or one printer type's part of it.
+pub async fn clear_queue(State(state): State<Shared>, Query(q): Query<ClearQuery>) -> ApiResult<Json<Value>> {
+    let removed = jobs::clear_queue(&state, q.group.as_deref()).await.map_err(bad)?;
+    Ok(Json(json!({"ok": true, "removed": removed})))
+}
+
 pub async fn dequeue(State(state): State<Shared>, Path(id): Path<String>) -> ApiResult<Json<Value>> {
     jobs::dequeue(&state, &id).await.map_err(|e| AppError::not_found(format!("{e:#}")))?;
     Ok(Json(json!({"ok": true})))

@@ -925,4 +925,8 @@ export const sv: Record<string, string> = {
   "Slicing…": "Slicar…",
   "Slicing… {0} %": "Slicar… {0} %",
   "Load the right spool and pick its tray above, or start anyway with the trays as shown.": "Ladda rätt rulle och välj dess fack ovan, eller starta ändå med facken som de visas.",
+  "Clear queue": "Töm kön",
+  "Queue cleared": "Kön är tömd",
+  "Remove the 1 print from the {0} queue? It stays sliced in the history.": "Ta bort utskriften ur {0}-kön? Den finns kvar slicad i historiken.",
+  "Remove all {0} prints from the {1} queue? They stay sliced in the history.": "Ta bort alla {0} utskrifter ur {1}-kön? De finns kvar slicade i historiken.",
 };

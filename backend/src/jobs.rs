@@ -2125,6 +2125,24 @@ pub async fn dequeue(state: &Shared, item_id: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Empty a queue: the prints of one printer type (`group`), or all of them.
+/// They stay sliced in the history; those still slicing stay out once sliced.
+pub async fn clear_queue(state: &Shared, group: Option<&str>) -> anyhow::Result<usize> {
+    let ids: Vec<String> = state
+        .store
+        .read(|d| d.queue.iter().filter(|q| group.is_none_or(|g| queue_group(&d.printers, &q.printer_id) == g)).map(|q| q.job_id.clone()).collect())
+        .await;
+    for id in &ids {
+        remove_from_queue(state, id).await?;
+        update_job(state, id, |j| {
+            j.auto_queue = false;
+            j.push_log("Removed from the queue (queue cleared)");
+        })
+        .await?;
+    }
+    Ok(ids.len())
+}
+
 /// Move an entry up (-1) or down (+1) within its printer's queue.
 /// The queue a printer's prints share: its printer profile (model and
 /// nozzle), since a print sliced for one fits every printer with it.

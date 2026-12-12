@@ -85,7 +85,7 @@ pub fn router(state: Shared) -> Router<Shared> {
         .route("/jobs/{id}/reprint", post(jobs::reprint))
         .route("/jobs/{id}/reslice", post(jobs::reslice))
         .route("/jobs/{id}/cancel-wait", post(jobs::cancel_wait))
-        .route("/queue", get(jobs::queue))
+        .route("/queue", get(jobs::queue).delete(jobs::clear_queue))
         .route("/queue/{id}", delete(jobs::dequeue))
         .route("/queue/{id}/move", post(jobs::move_item))
         .route("/queue/{id}/start", post(jobs::start_queued))
