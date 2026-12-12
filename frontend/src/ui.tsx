@@ -210,7 +210,8 @@ export function Notice({ tone = "", children }: { tone?: "" | "err" | "warn" | "
  * from the printer overlay). */
 const openSheets: symbol[] = [];
 
-export function Sheet({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
+/** `hideTitle`: the content shows its own heading; the title only names the dialog. */
+export function Sheet({ title, onClose, children, hideTitle = false }: { title: string; onClose: () => void; children: ReactNode; hideTitle?: boolean }) {
   const close = useRef(onClose);
   close.current = onClose;
   useEffect(() => {
@@ -229,8 +230,8 @@ export function Sheet({ title, onClose, children }: { title: string; onClose: ()
   return (
     <div className="sheet-backdrop" onClick={(e) => e.target === e.currentTarget && onClose()}>
       <div className="sheet" role="dialog" aria-modal="true" aria-label={title}>
-        <div className="row" style={{ marginBottom: 12 }}>
-          <h2 className="grow" style={{ margin: 0 }}>{title}</h2>
+        <div className="row" style={{ marginBottom: hideTitle ? 8 : 12 }}>
+          {hideTitle ? <span className="grow" /> : <h2 className="grow" style={{ margin: 0 }}>{title}</h2>}
           <button className="btn ghost small" onClick={onClose}>{tr("Close")}</button>
         </div>
         {children}

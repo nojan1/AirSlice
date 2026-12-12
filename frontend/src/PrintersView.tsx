@@ -93,7 +93,7 @@ export function PrinterSheet({ printer, reload, onClose }: { printer: Printer; r
   };
   usePoll(loadQueue, 4000);
   return (
-    <Sheet title={printer.name} onClose={onClose}>
+    <Sheet title={printer.name} onClose={onClose} hideTitle>
       <div className="printer-sheet">
         <PrinterCard printer={printer} queue={queue} reload={async () => void (await Promise.all([reload(), loadQueue()]))} />
       </div>
