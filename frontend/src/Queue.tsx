@@ -139,9 +139,10 @@ export function QueueBoard({ printers }: { printers: Printer[] | null }) {
                                 aria-label={c.loaded ? `${tr(c.name)} ${c.kind}` : tr("{0} {1} — not loaded", [tr(c.name), c.kind])}
                               />
                             ))}
+                            {!q.filament_ok && <WarnTip label={tr("Filament not loaded")} lines={q.filament_warnings?.length ? q.filament_warnings : [tr("Filament not loaded — tap to choose trays")]} />}
                           </span>
                         )}
-                        {!q.filament_ok && <WarnTip label={tr("Filament not loaded")} lines={q.filament_warnings?.length ? q.filament_warnings : [tr("Filament not loaded — tap to choose trays")]} />}
+                        {!q.filament_ok && !q.colours?.length && <WarnTip label={tr("Filament not loaded")} lines={q.filament_warnings?.length ? q.filament_warnings : [tr("Filament not loaded — tap to choose trays")]} />}
                       </div>
                     )}
                   </a>
