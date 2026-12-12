@@ -242,6 +242,8 @@ export interface QueueEntry {
   cost?: Cost | null;
   /** Still slicing: it holds its place and can be started once sliced. */
   slicing?: boolean;
+  /** The colours it needs (the model's own), and whether a tray holds each. */
+  colours?: { color: string; kind: string; name: string; loaded: boolean }[];
   progress?: { percent: number; message: string } | null;
 }
 

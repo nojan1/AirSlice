@@ -53,6 +53,17 @@ export function QueueBoard({ printers }: { printers: Printer[] | null }) {
         const priced = items.filter((q) => q.cost);
         // Only a full total: a sum missing some prints would look exact.
         const totalCost = priced.length === items.length && priced.length > 0 ? { total: priced.reduce((s, q) => s + q.cost!.total, 0), currency: priced[0].cost!.currency } : null;
+        // Colours the prints still need that no tray holds: which spools to load, for which prints.
+        const missing: { key: string; color: string; label: string; prints: number[] }[] = [];
+        items.forEach((q, i) =>
+          (q.colours ?? [])
+            .filter((c) => !c.loaded)
+            .forEach((c) => {
+              const key = `${c.name}|${c.kind}`;
+              const m = missing.find((x) => x.key === key) ?? missing[missing.push({ key, color: c.color, label: `${tr(c.name)} ${c.kind}`, prints: [] }) - 1];
+              if (!m.prints.includes(i + 1)) m.prints.push(i + 1);
+            }),
+        );
         const ofType = (printers ?? []).filter((p) => p.machine_profile === g);
         const free = ofType.filter(isFree);
         // Free printers of other types: a print can be sliced again for them.
@@ -77,6 +88,17 @@ export function QueueBoard({ printers }: { printers: Printer[] | null }) {
                 {total ? `, ${fmtDuration(total)}` : ""}
                 {totalCost ? `, ≈\u00a0${money(totalCost)}` : ""}
               </div>
+            {missing.length > 0 && (
+              <div className="queue-missing small">
+                <span className="faint">{tr("Not loaded:")}</span>
+                {missing.map((m) => (
+                  <span key={m.key} className="queue-missing-item" title={m.prints.length === 1 ? tr("For print {0}", [m.prints[0]]) : tr("For prints {0}", [m.prints.join(", ")])}>
+                    <span className="cdot" style={{ background: m.color }} aria-hidden />
+                    {m.label} <span className="faint num">({m.prints.join(", ")})</span>
+                  </span>
+                ))}
+              </div>
+            )}
             <p className="faint small" style={{ margin: "2px 0 8px" }}>
               {free.length
                 ? tr("Free now: {0}. Clear the plate before you start.", [free.map((p) => p.name).join(", ")])
@@ -106,6 +128,19 @@ export function QueueBoard({ printers }: { printers: Printer[] | null }) {
                         {fmtDuration(q.prediction_secs)}
                         {q.weight_g ? `, ${Math.round(q.weight_g)} g` : ""}
                         {q.cost ? `, ≈\u00a0${money(q.cost)}` : ""}
+                        {(q.colours?.length ?? 0) > 0 && (
+                          <span className="cdots">
+                            {q.colours!.map((c) => (
+                              <span
+                                key={`${c.color}${c.kind}`}
+                                className={`cdot ${c.loaded ? "" : "missing"}`}
+                                style={{ background: c.color }}
+                                title={c.loaded ? `${tr(c.name)} ${c.kind}` : tr("{0} {1} — not loaded", [tr(c.name), c.kind])}
+                                aria-label={c.loaded ? `${tr(c.name)} ${c.kind}` : tr("{0} {1} — not loaded", [tr(c.name), c.kind])}
+                              />
+                            ))}
+                          </span>
+                        )}
                         {!q.filament_ok && <WarnTip label={tr("Filament not loaded")} lines={q.filament_warnings?.length ? q.filament_warnings : [tr("Filament not loaded — tap to choose trays")]} />}
                       </div>
                     )}

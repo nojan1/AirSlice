@@ -437,9 +437,22 @@ pub struct QueueView {
     cost: Option<crate::models::Cost>,
     /// Still slicing: it holds its place, and starts once sliced.
     slicing: bool,
+    /// The colours it needs (the model's own), and whether a tray holds each.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    colours: Vec<WantedColour>,
     /// While slicing: how far OrcaSlicer has come.
     #[serde(skip_serializing_if = "Option::is_none")]
     progress: Option<crate::models::SliceProgress>,
+}
+
+#[derive(Serialize)]
+pub struct WantedColour {
+    color: String,
+    kind: String,
+    /// Plain name, e.g. "yellow".
+    name: &'static str,
+    /// A loaded tray holds it (or a person chose the tray for it).
+    loaded: bool,
 }
 
 #[derive(Deserialize)]
@@ -490,6 +503,7 @@ pub async fn queue(State(state): State<Shared>, Query(q): Query<QueueQuery>) -> 
                         filament_ok: true,
                         filament_warnings: vec![],
                         cost: None,
+                        colours: vec![],
                         slicing: job.state != JobState::Queued,
                         progress: None,
                     })
@@ -544,6 +558,33 @@ pub async fn queue(State(state): State<Shared>, Query(q): Query<QueueQuery>) -> 
                 s.ams_mapping
             }
         };
+        // Each colour it needs, as the model has it, and whether it's loaded:
+        // trays a person chose (before slicing or in the queue) count while
+        // they hold what they held; matched ones while the colour is close.
+        let status = &statuses[&v.printer_id];
+        let item = state.store.read(|d| d.queue.iter().find(|q| q.id == v.id).cloned()).await;
+        let pinned = slice.preferred_trays.clone().unwrap_or_default();
+        let trays = status.usable_trays();
+        let mut seen: Vec<String> = Vec::new();
+        for f in &slice.filaments {
+            let want = design.get(f.id as usize - 1).filter(|c| !c.is_empty()).cloned().unwrap_or_else(|| f.color.clone());
+            let key = format!("{}|{}", want.to_uppercase(), f.kind);
+            if seen.contains(&key) {
+                continue;
+            }
+            seen.push(key);
+            let tray_id = mapping.get(f.id as usize - 1).copied().unwrap_or(-1);
+            let loaded = match trays.iter().find(|t| t.id == tray_id) {
+                None => false,
+                Some(t) => match item.as_ref().filter(|i| i.options.ams_mapping.is_some()) {
+                    // Chosen in the queue: still what it was when chosen.
+                    Some(i) => i.chosen.iter().find(|c| c.tray == t.id).is_none_or(|c| c.kind.eq_ignore_ascii_case(&t.kind) && crate::colors::delta_e(&c.color, &t.color).is_none_or(|d| d <= 1.0)),
+                    None if pinned.get(f.id as usize - 1).is_some_and(|p| *p >= 0) => true,
+                    None => crate::colors::delta_e(&want, &t.color).is_none_or(|d| d <= crate::colors::SAME_COLOUR),
+                },
+            };
+            v.colours.push(WantedColour { name: crate::colors::name(&want), color: want, kind: f.kind.clone(), loaded });
+        }
         if !prices.contains_key(&v.printer_id) {
             prices.insert(v.printer_id.clone(), crate::spoolman::prices_for_printer(&state, &v.printer_id).await);
         }

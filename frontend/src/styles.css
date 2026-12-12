@@ -398,6 +398,11 @@ label.field > small { display: block; color: var(--ink-3); font-size: 13px; marg
 .queue a { color: inherit; text-decoration: none; min-width: 0; }
 .queue-actions { display: flex; gap: 2px; }
 .queue-warn { color: var(--err); font-size: 13px; font-weight: 600; }
+.cdots { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
+.cdot { display: inline-block; width: 12px; height: 12px; border-radius: 50%; box-shadow: inset 0 0 0 1px rgb(0 0 0 / 0.25); flex: none; }
+.cdot.missing { opacity: 0.45; outline: 1.5px dashed var(--err); outline-offset: 1px; }
+.queue-missing { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin: 6px 0 2px; }
+.queue-missing-item { display: inline-flex; align-items: center; gap: 5px; }
 .warn-tip { position: relative; display: inline-flex; vertical-align: middle; margin-left: 6px; }
 .warn-tip-btn {
   border: 0; background: none; padding: 2px 4px; margin: -2px 0; cursor: pointer;
