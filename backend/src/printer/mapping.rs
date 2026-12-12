@@ -159,6 +159,31 @@ pub fn suggest_with(filaments: &[SlicedFilament], slots: u32, status: &StatusVie
     finish(mapping, warnings, complete)
 }
 
+/// Colours the matching only uses to choose between trays of the right type:
+/// a filament whose tray looks clearly different from the model's colour
+/// (`design`, by slot; the filament's own colour where it has none) isn't
+/// loaded. It stays mapped to the nearest tray, with a warning, and the
+/// suggestion is incomplete so nothing starts on it without a person.
+pub fn check_colours(s: &mut MappingSuggestion, filaments: &[SlicedFilament], design: &[String], status: &StatusView) {
+    let trays = status.usable_trays();
+    for f in filaments {
+        let want = design.get(f.id as usize - 1).filter(|c| !c.is_empty()).unwrap_or(&f.color);
+        let Some(t) = s.ams_mapping.get(f.id as usize - 1).and_then(|id| trays.iter().find(|t| t.id == *id)) else { continue };
+        if t.color.is_empty() || crate::colors::delta_e(want, &t.color).is_none_or(|d| d <= crate::colors::SAME_COLOUR) {
+            continue;
+        }
+        s.warnings.push(format!(
+            "No {} {} is loaded: filament {} would print in {} from {}.",
+            crate::colors::name(want),
+            f.kind,
+            f.id,
+            crate::colors::name(&t.color),
+            t.label()
+        ));
+        s.complete = false;
+    }
+}
+
 fn finish(mapping: Vec<i32>, warnings: Vec<String>, complete: bool) -> MappingSuggestion {
     let use_ams = mapping.iter().any(|&m| (0..EXTERNAL_TRAY).contains(&m));
     MappingSuggestion { ams_mapping: mapping, use_ams, warnings, complete }
@@ -192,6 +217,27 @@ mod tests {
 
     fn status(trays: Vec<Tray>) -> StatusView {
         StatusView { has_ams: !trays.is_empty(), trays, ..Default::default() }
+    }
+
+    #[test]
+    fn a_colour_that_isnt_loaded_is_not_a_match() {
+        // Pandan: white, white, red, black. The model wants red and yellow.
+        let s = status(vec![tray(0, "PLA", "#FFFFFF"), tray(1, "PLA", "#FFFFFF"), tray(2, "PLA", "#C12E1F"), tray(3, "PLA", "#000000")]);
+        let fils = [fil(2, "PLA", "#F72323"), fil(3, "PLA", "#FFF144")];
+        let design: Vec<String> = ["#161616", "#F72323", "#FFF144"].map(String::from).to_vec();
+        let mut m = suggest_with(&fils, 3, &s, &[]);
+        assert!(m.complete, "types alone match");
+        check_colours(&mut m, &fils, &design, &s);
+        assert!(!m.complete);
+        assert_eq!(m.warnings, ["No yellow PLA is loaded: filament 3 would print in white from AMS A1."]);
+        // A slice made with trays carries their colour; the model's colour still counts.
+        let mut m = suggest_with(&[fil(3, "PLA", "#FFFFFF")], 3, &s, &[]);
+        check_colours(&mut m, &[fil(3, "PLA", "#FFFFFF")], &design, &s);
+        assert!(!m.complete);
+        // Near enough: dark grey on black, a lighter red on red.
+        let mut m = suggest_with(&[fil(1, "PLA", "#161616"), fil(2, "PLA", "#F72323")], 3, &s, &[]);
+        check_colours(&mut m, &[fil(1, "PLA", "#161616"), fil(2, "PLA", "#F72323")], &design, &s);
+        assert!(m.complete, "{:?}", m.warnings);
     }
 
     #[test]

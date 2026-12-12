@@ -1370,13 +1370,18 @@ function PrintOptions({ job, printers, onChange }: { job: Job; printers: Printer
   // chose, let AirSlice match the trays once the printer is back.
   // A queued print without trays of its own keeps matching them at the start.
   const auto = !mappingTouched && (offline || (queued != null && !queued.options.ams_mapping));
-  const body = () => ({ ams_mapping: auto ? undefined : (mapping ?? undefined), ...opts, vibration_cali: true });
+  const body = (asShown = false) => ({ ams_mapping: auto && !asShown ? undefined : (mapping ?? undefined), ...opts, vibration_cali: true });
+  // Filament the trays don't hold (e.g. no yellow loaded): say so before
+  // starting with the trays as shown, unless a person picked them here.
+  const missing = !mappingTouched && job.suggestion && !job.suggestion.complete ? job.suggestion.warnings : [];
+  const missingNote = () => (missing.length ? [missing.join("\n"), tr("Load the right spool and pick its tray above, or start anyway with the trays as shown.")] : []);
   const startQueued = (p: Printer) => {
     const other = p.id !== slice.printer_id;
     const ask = [tr("Start “{0}” on {1}? Make sure the build plate is clear.", [job.model_title, p.name])];
     if (other) ask.push(tr("The trays are matched again on {0}.", [p.name]));
+    else ask.push(...missingNote());
     if (!window.confirm(ask.join("\n\n"))) return;
-    void run(() => api.post<Job>(`queue/${queued!.id}/start`, { printer_id: p.id, options: body() }), tr("Starting on {0}", [p.name]));
+    void run(() => api.post<Job>(`queue/${queued!.id}/start`, { printer_id: p.id, options: body(missing.length > 0) }), tr("Starting on {0}", [p.name]));
   };
   const saveQueued = () =>
     run(async () => {
@@ -1390,7 +1395,8 @@ function PrintOptions({ job, printers, onChange }: { job: Job; printers: Printer
     void changeSettings();
   };
   const start = () =>
-    run(() => api.post<Job>(`jobs/${job.id}/print`, body()), offline ? tr("Will send when {0} is back", [printer?.name ?? tr("the printer")]) : tr("Sending to the printer"));
+    (!missing.length || window.confirm([tr("Start print on {0}", [printer?.name ?? tr("the printer")]) + "?", ...missingNote()].join("\n\n"))) &&
+    run(() => api.post<Job>(`jobs/${job.id}/print`, body(missing.length > 0)), offline ? tr("Will send when {0} is back", [printer?.name ?? tr("the printer")]) : tr("Sending to the printer"));
   const addToQueue = () => run(() => api.post<Job>(`jobs/${job.id}/queue`, body()), tr("Added to the queue"));
   const changeSettings = () => run(() => api.post<Job>(`jobs/${job.id}/reslice`));
   const sliceWithSupports = () => run(() => api.post<Job>(`jobs/${job.id}/slice-with-supports`, { kind: "tree" }), tr("Slicing with supports"));

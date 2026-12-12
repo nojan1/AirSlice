@@ -1766,7 +1766,7 @@ async fn send(
         None => {
             // Nobody chose trays (an automatic print, or one that waited for
             // the printer): only go ahead when every filament has a match.
-            let s = mapping::suggest_with(&slice.filaments, slice.filament_slots, &status, slice.preferred_trays.as_deref().unwrap_or(&[]));
+            let s = suggest_for(&slice, &design_colours(&job), &status);
             if !s.complete {
                 bail!("couldn't match the filaments to the loaded trays: {} Open the print to choose trays.", s.warnings.join(" "));
             }
@@ -1935,6 +1935,45 @@ fn check_mapping(slice: &SliceOutcome, m: &[i32]) -> anyhow::Result<()> {
 }
 
 // ------------------------------------------------------------------ queue
+
+/// The model's own filament colours, by slot (a slice with chosen trays
+/// records the trays' colours instead). Empty for bare meshes.
+pub fn design_colours(job: &Job) -> Vec<String> {
+    match &job.inspection {
+        Some(i) if i.kind != "mesh" => i.filaments.iter().map(|f| f.color.clone()).collect(),
+        _ => vec![],
+    }
+}
+
+/// The trays a sliced job would print from on its own, checked against the
+/// model's colours: a far-off colour counts as not loaded. Trays chosen before
+/// slicing are a person's choice (print_file's colours, the tray picker) and
+/// aren't second-guessed.
+pub fn suggest_for(slice: &SliceOutcome, design: &[String], status: &crate::printer::status::StatusView) -> mapping::MappingSuggestion {
+    let pinned = slice.preferred_trays.as_deref().unwrap_or(&[]);
+    let mut s = mapping::suggest_with(&slice.filaments, slice.filament_slots, status, pinned);
+    let matched: Vec<_> = slice.filaments.iter().filter(|f| pinned.get(f.id as usize - 1).is_none_or(|t| *t < 0)).cloned().collect();
+    mapping::check_colours(&mut s, &matched, design, status);
+    s
+}
+
+/// Trays chosen while looking at one plate, for the file's other plates: only
+/// where the tray holds the slot's colour. Plate 1's picker fills every slot
+/// with the nearest loaded tray, so a colour that isn't loaded (yellow) would
+/// otherwise go to whatever was nearest (white) on every plate.
+fn trays_for_other_plates(ids: &[i32], design: &[String], status: &crate::printer::status::StatusView) -> Vec<i32> {
+    let trays = status.usable_trays();
+    ids.iter()
+        .enumerate()
+        .map(|(i, &id)| {
+            let tray = trays.iter().find(|t| t.id == id);
+            match (tray, design.get(i)) {
+                (Some(t), Some(want)) if crate::colors::delta_e(want, &t.color).is_some_and(|d| d > crate::colors::SAME_COLOUR) => -1,
+                _ => id,
+            }
+        })
+        .collect()
+}
 
 /// The chosen trays as they are now (material and colour).
 pub fn tray_looks(mapping: Option<&[i32]>, status: &crate::printer::status::StatusView) -> Vec<TrayLook> {
@@ -2199,7 +2238,7 @@ pub async fn start_queued(state: &Shared, item_id: &str, printer_id: &str, optio
     // filament matches what the job needs.
     if item.options.ams_mapping.is_none() {
         let status = state.printers.status(&target.id).await;
-        let s = mapping::suggest_with(&slice.filaments, slice.filament_slots, &status, slice.preferred_trays.as_deref().unwrap_or(&[]));
+        let s = suggest_for(&slice, &design_colours(&job), &status);
         if !s.complete {
             bail!("“{}” needs filament that isn't loaded on {}: {} Open it to choose trays.", job.model_title, target.name, s.warnings.join(" "));
         }
@@ -2321,9 +2360,17 @@ pub async fn slice_all(state: &Shared, id: &str, opts: SliceOptions, plates: Opt
         };
         ids.push((jid, *plate));
     }
+    let shown = opts.plate.unwrap_or(wanted[0]);
+    let others = match &opts.tray_ids {
+        Some(t) if wanted.len() > 1 => Some(trays_for_other_plates(t, &design_colours(&job), &state.printers.status(&printer.id).await)),
+        _ => None,
+    };
     let mut out = Vec::new();
     for (jid, plate) in ids {
-        let o = SliceOptions { plate: Some(plate), printer_id: Some(printer.id.clone()), ..opts.clone() };
+        let mut o = SliceOptions { plate: Some(plate), printer_id: Some(printer.id.clone()), ..opts.clone() };
+        if plate != shown && let Some(t) = &others {
+            o.tray_ids = Some(t.clone());
+        }
         out.push(slice(state, &jid, o).await?);
     }
     Ok(out)
@@ -2583,6 +2630,16 @@ mod tests {
 
     use super::*;
     use crate::models::FtpDataMode;
+
+    #[test]
+    fn other_plates_keep_only_trays_of_their_colour() {
+        use crate::printer::status::{StatusView, Tray};
+        let tray = |id: i32, color: &str| Tray { id, ams: Some(0), slot: Some(id as u32), kind: "PLA".into(), color: color.into(), ..Default::default() };
+        let status = StatusView { connected: true, trays: vec![tray(0, "#FFFFFF"), tray(1, "#FFFFFF"), tray(2, "#C12E1F"), tray(3, "#000000")], ..Default::default() };
+        // Poké-Balance: black, red, yellow, orange, cyan, purple, brown, green, white.
+        let design: Vec<String> = ["#161616", "#F72323", "#FFF144", "#FF9016", "#00B1B7", "#482960", "#7C4B00", "#00AE42", "#FFFFFF"].map(String::from).to_vec();
+        assert_eq!(trays_for_other_plates(&[3, 2, 0, 1, 0, 2, 2, 3, 0], &design, &status), [3, 2, -1, -1, -1, -1, -1, -1, 0]);
+    }
 
     #[test]
     fn notices_trays_swapped_after_queueing() {

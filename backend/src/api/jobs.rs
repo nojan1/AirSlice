@@ -127,12 +127,7 @@ async fn view(state: &Shared, job: Job) -> JobView {
                 options: item.options,
             });
         }
-        suggestion = Some(mapping::suggest_with(
-            &slice.filaments,
-            slice.filament_slots,
-            &status,
-            slice.preferred_trays.as_deref().unwrap_or(&[]),
-        ));
+        suggestion = Some(jobs::suggest_for(slice, &jobs::design_colours(&job), &status));
         trays = Some(status.usable_trays().into_iter().cloned().collect());
     }
     let progress = matches!(job.state, JobState::Slicing | JobState::Uploading).then(|| state.progress(&job.id)).flatten();
@@ -512,12 +507,14 @@ pub async fn queue(State(state): State<Shared>, Query(q): Query<QueueQuery>) -> 
             v.progress = state.progress(&v.job_id);
             continue;
         }
-        let (explicit, slice) = state
+        let (explicit, slice, design) = state
             .store
             .read(|d| {
+                let job = d.jobs.iter().find(|j| j.id == v.job_id);
                 (
                     d.queue.iter().find(|q| q.id == v.id).and_then(|q| q.options.ams_mapping.clone()),
-                    d.jobs.iter().find(|j| j.id == v.job_id).and_then(|j| j.slice.clone()),
+                    job.and_then(|j| j.slice.clone()),
+                    job.map(jobs::design_colours).unwrap_or_default(),
                 )
             })
             .await;
@@ -539,7 +536,7 @@ pub async fn queue(State(state): State<Shared>, Query(q): Query<QueueQuery>) -> 
                 if !statuses.contains_key(&v.printer_id) {
                     statuses.insert(v.printer_id.clone(), state.printers.status(&v.printer_id).await);
                 }
-                let s = mapping::suggest_with(&slice.filaments, slice.filament_slots, &statuses[&v.printer_id], slice.preferred_trays.as_deref().unwrap_or(&[]));
+                let s = jobs::suggest_for(&slice, &design, &statuses[&v.printer_id]);
                 v.filament_ok = s.complete;
                 if !s.complete {
                     v.filament_warnings = s.warnings.clone();

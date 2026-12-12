@@ -108,6 +108,15 @@ fn distance(a: [u8; 3], b: [u8; 3]) -> f64 {
     ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt()
 }
 
+/// How far apart two `#RRGGBB` colours look (CIELAB ΔE); `None` when either
+/// isn't a colour.
+pub fn delta_e(a: &str, b: &str) -> Option<f64> {
+    Some(distance(rgb(a)?, rgb(b)?))
+}
+
+/// Close enough to stand in for each other on a print: what `pick` accepts.
+pub const SAME_COLOUR: f64 = 35.0;
+
 /// The nearest plain name for a `#RRGGBB` colour.
 pub fn name(hex: &str) -> &'static str {
     let Some(c) = rgb(hex) else { return "unknown" };

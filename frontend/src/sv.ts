@@ -924,4 +924,5 @@ export const sv: Record<string, string> = {
   "Start…": "Starta…",
   "Slicing…": "Slicar…",
   "Slicing… {0} %": "Slicar… {0} %",
+  "Load the right spool and pick its tray above, or start anyway with the trays as shown.": "Ladda rätt rulle och välj dess fack ovan, eller starta ändå med facken som de visas.",
 };
