@@ -80,22 +80,65 @@ export function PrintControls({ printer, onDone, showRefresh = true }: { printer
   );
 }
 
-/** One printer's card in an overlay, over whatever page is open (the
- * status strip on the print page opens it). */
-export function PrinterSheet({ printer, reload, onClose }: { printer: Printer; reload: () => Promise<void>; onClose: () => void }) {
+/** The printers' cards in an overlay, over whatever page is open (the
+ * status strip on the print page opens it at the tapped printer). With
+ * several, names at the top and a sideways swipe switch between them. */
+export function PrinterSheet({ printers, startId, reload, onClose }: { printers: Printer[]; startId: string; reload: () => Promise<void>; onClose: () => void }) {
+  const [id, setId] = useState(startId);
+  const index = Math.max(0, printers.findIndex((p) => p.id === id));
+  const printer = printers[index];
   const [queue, setQueue] = useState<QueueEntry[]>([]);
   const loadQueue = async () => {
     try {
-      setQueue(await api.get<QueueEntry[]>(`queue?printer_id=${printer.id}`));
+      setQueue(await api.get<QueueEntry[]>("queue"));
     } catch {
       /* keep last */
     }
   };
   usePoll(loadQueue, 4000);
+  const swipe = useRef<{ x: number; y: number } | null>(null);
+  const go = (step: number) => {
+    const next = printers[(index + step + printers.length) % printers.length];
+    if (next) setId(next.id);
+  };
+  const tabs = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    tabs.current?.querySelector<HTMLElement>(".printer-tab.on")?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [id]);
+  if (!printer) return null;
+  const many = printers.length > 1;
   return (
     <Sheet title={printer.name} onClose={onClose} hideTitle>
-      <div className="printer-sheet">
-        <PrinterCard printer={printer} queue={queue} reload={async () => void (await Promise.all([reload(), loadQueue()]))} />
+      {many && (
+        <div className="printer-tabs" role="tablist" ref={tabs}>
+          {printers.map((p) => {
+            const st = printerState(p.status, p);
+            return (
+              <button key={p.id} type="button" role="tab" aria-selected={p.id === printer.id} className={`printer-tab ${p.id === printer.id ? "on" : ""}`} onClick={() => setId(p.id)}>
+                <span className={`dot ${st.tone}`} />
+                {p.name}
+              </button>
+            );
+          })}
+        </div>
+      )}
+      <div
+        className="printer-sheet"
+        onTouchStart={(e) => {
+          swipe.current = many ? { x: e.touches[0].clientX, y: e.touches[0].clientY } : null;
+        }}
+        onTouchEnd={(e) => {
+          const s0 = swipe.current;
+          swipe.current = null;
+          if (!s0) return;
+          const t = e.changedTouches[0];
+          const dx = t.clientX - s0.x;
+          const dy = t.clientY - s0.y;
+          // Sideways, clearly more than up or down: the next or previous printer.
+          if (Math.abs(dx) > 60 && Math.abs(dx) > 2 * Math.abs(dy)) go(dx < 0 ? 1 : -1);
+        }}
+      >
+        <PrinterCard key={printer.id} printer={printer} queue={queue.filter((q) => q.group === printer.machine_profile)} reload={async () => void (await Promise.all([reload(), loadQueue()]))} />
       </div>
     </Sheet>
   );

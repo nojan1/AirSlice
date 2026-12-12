@@ -20,6 +20,8 @@ Environment:
   DRY_HMS=attr:code  an HMS message comes up when asked to dry (hex)
   VERSION_LATE=N  leave the AMS out of the first N get_version answers
   DRY_TIME=N      the first AMS is already drying, N minutes left (started on the screen)
+  SERIAL=…        serial number (default 01P00A123456789)
+  HOST=127.0.0.2  listen on another loopback address, to run several printers
   HMS=attr:code   report an active HMS message (hex, e.g. 05000500:00010007)
 
 Port 990 is privileged: run as root on Linux (e.g. sudo), or in a container.
@@ -35,7 +37,9 @@ os.makedirs(OUT, exist_ok=True)
 # it is checked in). The backend's tls.rs tests use the same pair.
 CERT = os.path.join(HERE, "fixtures", "printer-cert.pem")
 KEY = os.path.join(HERE, "fixtures", "printer-key.pem")
-SERIAL = "01P00A123456789"
+SERIAL = os.environ.get("SERIAL", "01P00A123456789")
+# Another loopback address (127.0.0.2, …) runs a second printer beside the first.
+HOST = os.environ.get("HOST", "127.0.0.1")
 CODE = "12345678"
 MODE = os.environ.get("FTP_MODE", "reuse")  # reuse | clear (A1-like: refuse PROT P)
 # Run a started print for this many seconds, then report FINISH (0 = run forever).
@@ -91,7 +95,7 @@ def run_ftp():
     Implicit.ssl_context = ctx
     Implicit.passive_ports = range(50000, 50100)
     Implicit.masquerade_address = "10.255.255.1"  # a bogus advertised address, must be ignored
-    server = FTPServer(("127.0.0.1", 990), Implicit)
+    server = FTPServer((HOST, 990), Implicit)
     server.serve_forever()
 
 # ---------------------------------------------------------------- camera
@@ -106,7 +110,7 @@ def run_camera():
     ctx.load_cert_chain(CERT, KEY)
     with open(CAMERA_JPEG, "rb") as f:
         jpeg = f.read()
-    srv = socket.create_server(("127.0.0.1", 6000))
+    srv = socket.create_server((HOST, 6000))
 
     def serve(conn):
         try:
@@ -182,7 +186,7 @@ async def run_print(report, subtask):
 
 async def device():
     c = MQTTClient(client_id="fake-device")
-    await c.connect("mqtt://127.0.0.1:1884/")
+    await c.connect(f"mqtt://{HOST}:1884/")
     await c.subscribe([(f"device/{SERIAL}/request", 0)])
     async def report(patch):
         await c.publish(f"device/{SERIAL}/report", json.dumps({"print": patch}).encode())
@@ -268,8 +272,8 @@ async def device():
 async def run_mqtt():
     config = {
         "listeners": {
-            "default": {"type": "tcp", "bind": "127.0.0.1:1884"},
-            "tls": {"type": "tcp", "bind": "127.0.0.1:8883", "ssl": True,
+            "default": {"type": "tcp", "bind": f"{HOST}:1884"},
+            "tls": {"type": "tcp", "bind": f"{HOST}:8883", "ssl": True,
                     "certfile": CERT, "keyfile": KEY},
         },
         "plugins": {"amqtt.plugins.authentication.AnonymousAuthPlugin": {"allow_anonymous": True}},
@@ -281,7 +285,7 @@ async def run_mqtt():
 
 if __name__ == "__main__":
     logging.basicConfig(level=logging.WARNING)
-    print(f"Simulated printer: FTPS 127.0.0.1:990 ({MODE}), MQTT 127.0.0.1:8883, camera 127.0.0.1:6000, recording to {OUT}")
+    print(f"Simulated printer {SERIAL}: FTPS {HOST}:990 ({MODE}), MQTT {HOST}:8883, camera {HOST}:6000, recording to {OUT}")
     threading.Thread(target=run_ftp, daemon=True).start()
     threading.Thread(target=run_camera, daemon=True).start()
     asyncio.run(run_mqtt())

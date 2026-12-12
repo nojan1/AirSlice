@@ -140,11 +140,6 @@ p { margin: 0 0 10px; }
 
 .strip {
   display: block;
-  width: 100%;
-  border: 0;
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
   text-decoration: none;
   color: inherit;
   background: var(--ink);
@@ -154,7 +149,22 @@ p { margin: 0 0 10px; }
   margin-bottom: 18px;
 }
 .strip .row { gap: 8px; }
-.strip:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.strip-line, .strip-more {
+  display: block; width: 100%; border: 0; padding: 0; background: none; color: inherit;
+  font: inherit; text-align: left; cursor: pointer;
+}
+.strip-line:focus-visible, .strip-more:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: var(--radius-s); }
+.strip.many { padding: 8px 14px; }
+.strip.many .strip-line { padding: 6px 0; }
+.strip.many .strip-line + .strip-line { border-top: 1px solid color-mix(in srgb, var(--frame) 18%, transparent); }
+.strip.many .strip-track { margin-top: 6px; }
+.strip-more { padding: 6px 0 2px; font-size: 14px; color: color-mix(in srgb, currentColor 70%, transparent); }
+.printer-tabs { display: flex; gap: 6px; overflow-x: auto; margin: 0 0 10px; padding-bottom: 2px; scrollbar-width: none; }
+.printer-tab {
+  display: inline-flex; align-items: center; gap: 6px; flex: none; padding: 6px 12px; border-radius: 999px;
+  border: 1px solid var(--line); background: var(--panel); color: var(--ink-2); font: inherit; font-size: 14px; font-weight: 600; cursor: pointer;
+}
+.printer-tab.on { background: var(--ink); color: var(--frame); border-color: var(--ink); }
 .printer-sheet .printer-card { margin-bottom: 0; }
 .strip-name { font-weight: 640; }
 .strip-state { color: color-mix(in srgb, currentColor 70%, transparent); font-size: 14px; }

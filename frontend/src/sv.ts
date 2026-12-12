@@ -959,4 +959,5 @@ export const sv: Record<string, string> = {
   "For print {0}": "För utskrift {0}",
   "For prints {0}": "För utskrift {0}",
   "{0} {1} — not loaded": "{0} {1} — inte laddad",
+  "+{0} more": "+{0} till",
 };

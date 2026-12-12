@@ -55,7 +55,7 @@ export function PrintView(props: Props) {
   const def = props.printers?.find((p) => p.is_default) ?? props.printers?.[0] ?? null;
   return (
     <main className="page">
-      {def ? <StatusStrip printer={def} reload={props.reloadPrinters} /> : props.printers && <NoPrinter />}
+      {def ? <StatusStrip printers={props.printers ?? []} reload={props.reloadPrinters} /> : props.printers && <NoPrinter />}
       {props.jobId ? (
         <JobFlow id={props.jobId} printers={props.printers ?? []} reset={props.reset} openJob={props.openJob} />
       ) : (
@@ -73,32 +73,50 @@ function NoPrinter() {
   );
 }
 
-export function StatusStrip({ printer, reload }: { printer: Printer; reload: () => Promise<void> }) {
-  const [open, setOpen] = useState(false);
-  const s = printer.status;
-  const st = printerState(s, printer);
-  const busy = isBusy(s);
+/** The printers at the top of the print page: one line each (the default
+ * first, then those printing), at most three and "+N more". A tap opens that
+ * printer's card over the page. */
+export function StatusStrip({ printers, reload }: { printers: Printer[]; reload: () => Promise<void> }) {
+  const [open, setOpen] = useState<string | null>(null);
+  const [all, setAll] = useState(false);
+  const order = [...printers].sort((a, b) => Number(b.is_default) - Number(a.is_default) || Number(isBusy(b.status)) - Number(isBusy(a.status)));
+  const shown = all || order.length <= 3 ? order : order.slice(0, 2);
+  const one = order.length === 1;
   return (
     <>
-    <button type="button" className="strip" onClick={() => setOpen(true)} aria-haspopup="dialog" aria-label={`${printer.name}: ${st.text}`}>
-      <div className="row">
-        <span className={`dot ${st.tone}`} />
-        <span className="strip-name grow ellipsis">{printer.name}</span>
-        <span className="strip-state num">
-          {busy && s.percent != null ? tr("{0}%, {1} left", [s.percent, fmtMinutes(s.remaining_minutes)]) : st.text}
-          {printer.queue_length > 0 ? tr(", {0} queued", [printer.queue_length]) : ""}
-        </span>
+      <div className={`strip ${one ? "" : "many"}`}>
+        {shown.map((printer) => {
+          const s = printer.status;
+          const st = printerState(s, printer);
+          const busy = isBusy(s);
+          return (
+            <button key={printer.id} type="button" className="strip-line" onClick={() => setOpen(printer.id)} aria-haspopup="dialog" aria-label={`${printer.name}: ${st.text}`}>
+              <div className="row">
+                <span className={`dot ${st.tone}`} />
+                <span className="strip-name grow ellipsis">{printer.name}</span>
+                <span className="strip-state num">
+                  {busy && s.percent != null ? tr("{0}%, {1} left", [s.percent, fmtMinutes(s.remaining_minutes)]) : st.text}
+                  {one && printer.queue_length > 0 ? tr(", {0} queued", [printer.queue_length]) : ""}
+                </span>
+              </div>
+              {busy && (
+                <>
+                  {one && s.task_name && <div className="strip-state ellipsis" style={{ marginTop: 2 }}>{s.task_name}</div>}
+                  <div className="strip-track">
+                    <div className="strip-fill" style={{ width: `${Math.min(100, s.percent ?? 0)}%` }} />
+                  </div>
+                </>
+              )}
+            </button>
+          );
+        })}
+        {shown.length < order.length && (
+          <button type="button" className="strip-more" onClick={() => setAll(true)}>
+            {tr("+{0} more", [order.length - shown.length])}
+          </button>
+        )}
       </div>
-      {busy && (
-        <>
-          {s.task_name && <div className="strip-state ellipsis" style={{ marginTop: 2 }}>{s.task_name}</div>}
-          <div className="strip-track">
-            <div className="strip-fill" style={{ width: `${Math.min(100, s.percent ?? 0)}%` }} />
-          </div>
-        </>
-      )}
-    </button>
-    {open && <PrinterSheet printer={printer} reload={reload} onClose={() => setOpen(false)} />}
+      {open && <PrinterSheet printers={order} startId={open} reload={reload} onClose={() => setOpen(null)} />}
     </>
   );
 }

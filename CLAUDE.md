@@ -64,6 +64,7 @@ cd backend && DATA_DIR=./data STATIC_DIR=../frontend/dist ORCA_SLICER_PATH=/path
 pip install -r tools/fake-printer/requirements.txt
 sudo python3 tools/fake-printer/fake_printer.py      # port 990 needs root on Linux
 # FTP_MODE=clear simulates the A1 series (no encrypted data channel)
+# several at once: HOST=127.0.0.2 SERIAL=01P00A000000002 (one per loopback address)
 ```
 
 Add printer in the app: host `127.0.0.1`, serial `01P00A123456789`, access code
