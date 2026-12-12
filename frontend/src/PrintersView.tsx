@@ -80,6 +80,27 @@ export function PrintControls({ printer, onDone, showRefresh = true }: { printer
   );
 }
 
+/** One printer's card in an overlay, over whatever page is open (the
+ * status strip on the print page opens it). */
+export function PrinterSheet({ printer, reload, onClose }: { printer: Printer; reload: () => Promise<void>; onClose: () => void }) {
+  const [queue, setQueue] = useState<QueueEntry[]>([]);
+  const loadQueue = async () => {
+    try {
+      setQueue(await api.get<QueueEntry[]>(`queue?printer_id=${printer.id}`));
+    } catch {
+      /* keep last */
+    }
+  };
+  usePoll(loadQueue, 4000);
+  return (
+    <Sheet title={printer.name} onClose={onClose}>
+      <div className="printer-sheet">
+        <PrinterCard printer={printer} queue={queue} reload={async () => void (await Promise.all([reload(), loadQueue()]))} />
+      </div>
+    </Sheet>
+  );
+}
+
 export function PrintersView({ printers, reload }: { printers: Printer[] | null; reload: () => Promise<void> }) {
   const [queue, setQueue] = useState<QueueEntry[]>([]);
   const loadQueue = async () => {

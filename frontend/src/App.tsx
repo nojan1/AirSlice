@@ -111,6 +111,7 @@ export function App() {
           onSharedConsumed={() => setShared(null)}
           openJob={(id) => go(`/job/${id}`)}
           reset={() => go("/")}
+          reloadPrinters={loadPrinters}
         />
       )}
       {section === "explore" && route.startsWith("/explore/model") && (

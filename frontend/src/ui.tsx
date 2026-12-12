@@ -205,16 +205,27 @@ export function Notice({ tone = "", children }: { tone?: "" | "err" | "warn" | "
   return <div className={`notice ${tone}`} role={tone === "err" ? "alert" : undefined}>{children}</div>;
 }
 
+/** Open sheets, innermost last: Escape closes only the top one, and the page
+ * stays locked until the last closes (a sheet can open another, e.g. trays
+ * from the printer overlay). */
+const openSheets: symbol[] = [];
+
 export function Sheet({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
+  const close = useRef(onClose);
+  close.current = onClose;
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    const me = Symbol(title);
+    openSheets.push(me);
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && openSheets[openSheets.length - 1] === me && close.current();
     document.addEventListener("keydown", onKey);
     document.body.style.overflow = "hidden";
     return () => {
       document.removeEventListener("keydown", onKey);
-      document.body.style.overflow = "";
+      openSheets.splice(openSheets.indexOf(me), 1);
+      if (!openSheets.length) document.body.style.overflow = "";
     };
-  }, [onClose]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   return (
     <div className="sheet-backdrop" onClick={(e) => e.target === e.currentTarget && onClose()}>
       <div className="sheet" role="dialog" aria-modal="true" aria-label={title}>

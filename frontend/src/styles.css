@@ -140,6 +140,11 @@ p { margin: 0 0 10px; }
 
 .strip {
   display: block;
+  width: 100%;
+  border: 0;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
   text-decoration: none;
   color: inherit;
   background: var(--ink);
@@ -149,6 +154,8 @@ p { margin: 0 0 10px; }
   margin-bottom: 18px;
 }
 .strip .row { gap: 8px; }
+.strip:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.printer-sheet .printer-card { margin-bottom: 0; }
 .strip-name { font-weight: 640; }
 .strip-state { color: color-mix(in srgb, currentColor 70%, transparent); font-size: 14px; }
 .strip-track {

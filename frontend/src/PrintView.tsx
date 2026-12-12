@@ -2,7 +2,7 @@ import { Suspense, lazy, useCallback, useEffect, useRef, useState, type FormEven
 import { api, findModelLink } from "./api";
 import type { ConnectionSettings, FilamentInfo, Job, MeshTransform, NextPlateSuggestion, PlateInfo, SliceTweaks, Printer, ProfileChoices, QueueEntry, ResolvedModel, SlicedFile, Spool as SpoolmanSpool, Suggestion, Tray, TrayFilament } from "./types";
 import { CollectionPicker } from "./CollectionsView";
-import { PrintControls } from "./PrintersView";
+import { PrintControls, PrinterSheet } from "./PrintersView";
 import { TrayPicker, TraysSheet, loadedTrays, money, plateName, roughCost, useCostSettings, usePlates, usePrinterSpools } from "./Trays";
 import { TweakPicker, cleanTweaks, describeTweaks } from "./Tweaks";
 import { CameraView, Notice, Sheet, Spool, WarnTip, fmtLeft, trayLabel, fmtDuration, fmtMinutes, isBusy, printerState, toast, usePoll, remoteImg } from "./ui";
@@ -48,13 +48,14 @@ type Props = {
   onSharedConsumed: () => void;
   openJob: (id: string) => void;
   reset: () => void;
+  reloadPrinters: () => Promise<void>;
 };
 
 export function PrintView(props: Props) {
   const def = props.printers?.find((p) => p.is_default) ?? props.printers?.[0] ?? null;
   return (
     <main className="page">
-      {def ? <StatusStrip printer={def} /> : props.printers && <NoPrinter />}
+      {def ? <StatusStrip printer={def} reload={props.reloadPrinters} /> : props.printers && <NoPrinter />}
       {props.jobId ? (
         <JobFlow id={props.jobId} printers={props.printers ?? []} reset={props.reset} openJob={props.openJob} />
       ) : (
@@ -72,12 +73,14 @@ function NoPrinter() {
   );
 }
 
-export function StatusStrip({ printer }: { printer: Printer }) {
+export function StatusStrip({ printer, reload }: { printer: Printer; reload: () => Promise<void> }) {
+  const [open, setOpen] = useState(false);
   const s = printer.status;
   const st = printerState(s, printer);
   const busy = isBusy(s);
   return (
-    <a className="strip" href="#/printers" aria-label={`${printer.name}: ${st.text}`}>
+    <>
+    <button type="button" className="strip" onClick={() => setOpen(true)} aria-haspopup="dialog" aria-label={`${printer.name}: ${st.text}`}>
       <div className="row">
         <span className={`dot ${st.tone}`} />
         <span className="strip-name grow ellipsis">{printer.name}</span>
@@ -94,7 +97,9 @@ export function StatusStrip({ printer }: { printer: Printer }) {
           </div>
         </>
       )}
-    </a>
+    </button>
+    {open && <PrinterSheet printer={printer} reload={reload} onClose={() => setOpen(false)} />}
+    </>
   );
 }
 
