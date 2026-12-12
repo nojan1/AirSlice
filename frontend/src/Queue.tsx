@@ -61,11 +61,6 @@ export function QueueBoard({ printers }: { printers: Printer[] | null }) {
           <div key={g} className="panel queue-group">
             <div className="row">
               <b className="grow">{groupName(g)}</b>
-              <span className="faint small num">
-                {items.length === 1 ? tr("1 print") : tr("{0} prints", [items.length])}
-                {total ? `, ${fmtDuration(total)}` : ""}
-                {totalCost ? `, ≈\u00a0${money(totalCost)}` : ""}
-              </span>
               <button
                 className="btn ghost small"
                 disabled={busy}
@@ -77,6 +72,11 @@ export function QueueBoard({ printers }: { printers: Printer[] | null }) {
                 {tr("Clear queue")}
               </button>
             </div>
+            <div className="faint small num">
+                {items.length === 1 ? tr("1 print") : tr("{0} prints", [items.length])}
+                {total ? `, ${fmtDuration(total)}` : ""}
+                {totalCost ? `, ≈\u00a0${money(totalCost)}` : ""}
+              </div>
             <p className="faint small" style={{ margin: "2px 0 8px" }}>
               {free.length
                 ? tr("Free now: {0}. Clear the plate before you start.", [free.map((p) => p.name).join(", ")])
