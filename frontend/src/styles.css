@@ -553,6 +553,13 @@ button.file-card-head { cursor: pointer; }
   padding: 20px 16px calc(24px + env(safe-area-inset-bottom));
   animation: rise 0.22s ease-out;
 }
+.sheet.with-handle { padding-top: 6px; overscroll-behavior: contain; transition: transform 0.15s ease-out; }
+.sheet-handle {
+  display: block; margin: 0 auto 6px; width: 64px; height: 22px; border: 0; padding: 0; cursor: pointer;
+  background: linear-gradient(var(--ink-3), var(--ink-3)) center / 40px 5px no-repeat; border-radius: 3px; opacity: 0.6;
+}
+.sheet-handle:hover, .sheet-handle:focus-visible { opacity: 1; }
+.sheet-handle:focus-visible { outline: 2px solid var(--focus); border-radius: var(--radius-s); }
 @keyframes rise { from { transform: translateY(24px); opacity: 0.6; } }
 @media (prefers-reduced-motion: reduce) { .sheet { animation: none; } }
 @media (min-width: 700px) {

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode, type TouchEvent } from "react";
 import type { Printer, Status, Tray } from "./types";
 import { locale, tr } from "./i18n";
 
@@ -210,10 +210,14 @@ export function Notice({ tone = "", children }: { tone?: "" | "err" | "warn" | "
  * from the printer overlay). */
 const openSheets: symbol[] = [];
 
-/** `hideTitle`: the content shows its own heading; the title only names the dialog. */
+/** `hideTitle`: the content shows its own heading; the title only names the
+ * dialog, and a grab handle replaces the title row: tap it, swipe the sheet
+ * down from its top, tap outside or press Escape to close. */
 export function Sheet({ title, onClose, children, hideTitle = false }: { title: string; onClose: () => void; children: ReactNode; hideTitle?: boolean }) {
   const close = useRef(onClose);
   close.current = onClose;
+  const sheet = useRef<HTMLDivElement>(null);
+  const drag = useRef<{ y: number; dy: number } | null>(null);
   useEffect(() => {
     const me = Symbol(title);
     openSheets.push(me);
@@ -227,13 +231,41 @@ export function Sheet({ title, onClose, children, hideTitle = false }: { title: 
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+  // Swipe down from the top of the sheet: it follows the finger, and closes past 90 px.
+  const swipe = hideTitle
+    ? {
+        onTouchStart: (e: TouchEvent) => {
+          drag.current = (sheet.current?.scrollTop ?? 0) <= 0 ? { y: e.touches[0].clientY, dy: 0 } : null;
+        },
+        onTouchMove: (e: TouchEvent) => {
+          const d = drag.current;
+          if (!d || !sheet.current) return;
+          d.dy = Math.max(0, e.touches[0].clientY - d.y);
+          if (sheet.current.scrollTop > 0) d.dy = 0;
+          sheet.current.style.transition = "none";
+          sheet.current.style.transform = d.dy ? `translateY(${d.dy}px)` : "";
+        },
+        onTouchEnd: () => {
+          const d = drag.current;
+          drag.current = null;
+          if (!sheet.current) return;
+          sheet.current.style.transition = "";
+          if (d && d.dy > 90) close.current();
+          else sheet.current.style.transform = "";
+        },
+      }
+    : {};
   return (
     <div className="sheet-backdrop" onClick={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="sheet" role="dialog" aria-modal="true" aria-label={title}>
-        <div className="row" style={{ marginBottom: hideTitle ? 8 : 12 }}>
-          {hideTitle ? <span className="grow" /> : <h2 className="grow" style={{ margin: 0 }}>{title}</h2>}
-          <button className="btn ghost small" onClick={onClose}>{tr("Close")}</button>
-        </div>
+      <div className={`sheet ${hideTitle ? "with-handle" : ""}`} role="dialog" aria-modal="true" aria-label={title} ref={sheet} {...swipe}>
+        {hideTitle ? (
+          <button type="button" className="sheet-handle" onClick={onClose} aria-label={tr("Close")} title={tr("Close")} />
+        ) : (
+          <div className="row" style={{ marginBottom: 12 }}>
+            <h2 className="grow" style={{ margin: 0 }}>{title}</h2>
+            <button className="btn ghost small" onClick={onClose}>{tr("Close")}</button>
+          </div>
+        )}
         {children}
       </div>
     </div>
