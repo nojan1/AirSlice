@@ -146,6 +146,8 @@ export function trayLabel(t: Tray): string {
  * inside a link (the tap doesn't follow it). */
 export function WarnTip({ lines, label }: { lines: string[]; label?: string }) {
   const [open, setOpen] = useState(false);
+  // Opens towards the side with room, so it stays on a phone's screen.
+  const [side, setSide] = useState<"left" | "right">("left");
   const ref = useRef<HTMLSpanElement>(null);
   useEffect(() => {
     if (!open) return;
@@ -171,13 +173,15 @@ export function WarnTip({ lines, label }: { lines: string[]; label?: string }) {
         aria-expanded={open}
         onClick={(e) => {
           stop(e);
+          const r = ref.current?.getBoundingClientRect();
+          if (r) setSide(r.left + 270 > window.innerWidth ? "right" : "left");
           setOpen(!open);
         }}
       >
         ⚠
       </button>
       {open && (
-        <span className="warn-tip-pop" role="tooltip" onClick={stop}>
+        <span className={`warn-tip-pop ${side}`} role="tooltip" onClick={stop}>
           {lines.map((l) => (
             <span key={l}>{l}</span>
           ))}
