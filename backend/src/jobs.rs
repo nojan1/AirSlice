@@ -2344,7 +2344,9 @@ pub async fn reslice_queued(state: &Shared, item_id: &str, printer_id: &str) -> 
 
 /// Slice several plates of a project and queue them in plate order.
 /// The job itself becomes the first plate; the others are copies.
-pub async fn slice_all(state: &Shared, id: &str, opts: SliceOptions, plates: Option<Vec<u32>>) -> anyhow::Result<Vec<Job>> {
+/// `keep`: every plate goes to a copy and this job stays as it is, so a person
+/// can queue one plate after another from the same page.
+pub async fn slice_all(state: &Shared, id: &str, opts: SliceOptions, plates: Option<Vec<u32>>, keep: bool) -> anyhow::Result<Vec<Job>> {
     let job = get_job(state, id).await.ok_or_else(|| anyhow!("job not found"))?;
     if job.state.in_use() {
         bail!("{}", busy_text(job.state));
@@ -2373,7 +2375,7 @@ pub async fn slice_all(state: &Shared, id: &str, opts: SliceOptions, plates: Opt
 
     let mut ids = Vec::new();
     for (i, plate) in wanted.iter().enumerate() {
-        let jid = if i == 0 {
+        let jid = if i == 0 && !keep {
             update_job(state, id, |j| {
                 j.plate_label = (wanted.len() > 1).then(|| label(*plate));
                 j.auto_queue = true;
@@ -2387,13 +2389,19 @@ pub async fn slice_all(state: &Shared, id: &str, opts: SliceOptions, plates: Opt
             copy.input_file = Some(input.clone());
             copy.inspection = Some(insp.clone());
             copy.state = JobState::Ready;
-            copy.plate_label = Some(label(*plate));
+            copy.plate_label = (wanted.len() > 1 || insp.plates.len() > 1).then(|| label(*plate));
             copy.auto_queue = true;
             copy.favorite = false;
+            // Which plate it is while it slices (next plate, the page's list).
+            copy.auto_slice = Some(SliceOptions { plate: Some(*plate), ..opts.clone() });
             let to = job_dir(state, &copy.id);
             tokio::fs::create_dir_all(&to).await?;
             tokio::fs::copy(job_dir(state, id).join(&input), to.join(&input)).await.context("copying the model")?;
-            copy.push_log(format!("Part of “Queue all plates” for {}", job.model_title));
+            copy.push_log(if keep {
+                format!("Queued {} of “{}”", label(*plate), job.model_title)
+            } else {
+                format!("Part of “Queue all plates” for {}", job.model_title)
+            });
             insert_job(state, &copy).await?;
             copy.id
         };
@@ -2421,7 +2429,7 @@ fn same_file(a: &Job, b: &Job) -> bool {
 }
 
 /// The plate a job prints: the sliced one, or the one it is being sliced for.
-fn job_plate(j: &Job) -> Option<u32> {
+pub fn job_plate(j: &Job) -> Option<u32> {
     // With added models the sliced file has one plate; the options say which it was.
     j.slice
         .as_ref()

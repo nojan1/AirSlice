@@ -960,4 +960,10 @@ export const sv: Record<string, string> = {
   "For prints {0}": "För utskrift {0}",
   "{0} {1} — not loaded": "{0} {1} — inte laddad",
   "+{0} more": "+{0} till",
+  "{0} is slicing in the background — it's in the queue": "{0} slicas i bakgrunden – den står redan i kön",
+  "Queued from this file": "Köade från den här filen",
+  "In the queue": "I kön",
+  "In the queue, number {0}": "I kön, nummer {0}",
+  "Plate {0} couldn't be sliced: {1}": "Platta {0} kunde inte slicas: {1}",
+  "Slicing failed": "Slicningen misslyckades",
 };

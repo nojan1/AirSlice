@@ -828,6 +828,26 @@ function SliceOptions({ job, printers, onChange }: { job: Job; printers: Printer
   const [bedType, setBedType] = useState("");
   // Other plates of this file to print together with the chosen one.
   const [alsoPlates, setAlsoPlates] = useState<number[]>(() => job.slice?.options?.also_plates ?? []);
+  // Plates queued from this page ("Queue plate N" makes a copy each time).
+  const [mine, setMine] = useState<{ id: string; plate: number }[]>([]);
+  const [fromHere, setFromHere] = useState<QueueEntry[]>([]);
+  const [failedHere, setFailedHere] = useState<{ id: string; plate: number; error: string }[]>([]);
+  const loadFromHere = async () => {
+    try {
+      const q = (await api.get<QueueEntry[]>("queue")).filter((e) => e.copied_from === job.id);
+      setFromHere(q);
+      // A copy that left the queue without being started failed to slice.
+      const gone = mine.filter((m) => !q.some((e) => e.job_id === m.id) && !failedHere.some((f) => f.id === m.id));
+      for (const m of gone) {
+        const j = await api.get<Job>(`jobs/${m.id}`).catch(() => null);
+        if (j?.state === "failed") setFailedHere((f) => [...f, { id: m.id, plate: m.plate, error: j.error ?? tr("Slicing failed") }]);
+      }
+    } catch {
+      /* keep the last list */
+    }
+  };
+  usePoll(loadFromHere, fromHere.some((e) => e.slicing) ? 1500 : 5000);
+  const queuedPlates = new Map(fromHere.filter((e) => e.file_plate != null).map((e) => [e.file_plate!, e]));
   useEffect(() => setAlsoPlates((a) => a.filter((p) => p !== plate)), [plate]);
   // Objects of the chosen plate left out of the print.
   const [excluded, setExcluded] = useState<string[]>([]);
@@ -967,16 +987,18 @@ function SliceOptions({ job, printers, onChange }: { job: Job; printers: Printer
     ...sliceBody(index),
   });
 
-  // Slice one plate and put it in the printer's queue; this page then shows
-  // its progress until it is queued.
+  // Slice one plate as a copy in the background and put it in the queue; this
+  // page stays, so the next plate can be queued right away.
   async function queuePlate(index: number) {
     setPlate(index);
     setBusy(true);
     setError(null);
     try {
-      const jobs = await api.post<Job[]>(`jobs/${job.id}/slice-all`, { ...settingsBody(index), plates: [index] });
-      toast(insp.kind === "sliced" && copies === 1 ? tr("Added to the queue") : tr("Slicing — it's in the queue already"));
-      if (jobs[0]) onChange(jobs[0]);
+      const jobs = await api.post<Job[]>(`jobs/${job.id}/slice-all`, { ...settingsBody(index), plates: [index], keep: true });
+      const name = insp.plates.length > 1 ? tr("Plate {0}", [index]) : job.model_title;
+      toast(tr("{0} is slicing in the background — it's in the queue", [name]));
+      setMine((m) => [...m, ...jobs.map((j) => ({ id: j.id, plate: index }))]);
+      void loadFromHere();
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -1028,6 +1050,11 @@ function SliceOptions({ job, printers, onChange }: { job: Job; printers: Printer
                 {p.has_thumbnail && <img src={`api/jobs/${job.id}/plates/${p.index}/thumbnail`} alt="" loading="lazy" />}
               </div>
               <div className="plate-label">{p.name ?? tr("Plate {0}", [p.index])}</div>
+              {queuedPlates.has(p.index) && (
+                <div className="plate-queued small">
+                  {queuedPlates.get(p.index)!.slicing ? tr("Slicing… {0} %", [queuedPlates.get(p.index)!.progress?.percent ?? 0]) : tr("In the queue")}
+                </div>
+              )}
               {p.object_count > 0 && (
                 <div className="faint">{p.object_count === 1 ? tr("1 object") : `${p.object_count} objects`}</div>
               )}
@@ -1275,6 +1302,32 @@ function SliceOptions({ job, printers, onChange }: { job: Job; printers: Printer
       )}
 
       {effective !== "presliced" && <TweakPicker value={tweaks} onChange={setTweaks} />}
+
+      {(fromHere.length > 0 || failedHere.length > 0) && (
+        <div className="queued-here" aria-live="polite">
+          <h3>{tr("Queued from this file")}</h3>
+          {fromHere.map((e) => (
+            <a key={e.id} className="queued-here-row" href={`#/job/${e.job_id}`}>
+              <div className="row small">
+                <span className="grow">{e.file_plate != null && insp.plates.length > 1 ? tr("Plate {0}", [e.file_plate]) : e.title}</span>
+                <span className="muted num">
+                  {e.slicing ? (e.progress ? tr("Slicing… {0} %", [e.progress.percent]) : tr("Slicing…")) : tr("In the queue, number {0}", [e.position])}
+                </span>
+              </div>
+              {e.slicing && (
+                <div className="strip-track">
+                  <div className="strip-fill" style={{ width: `${e.progress?.percent ?? 2}%` }} />
+                </div>
+              )}
+            </a>
+          ))}
+          {failedHere.map((f) => (
+            <div key={f.id} className="queued-here-row small err">
+              {tr("Plate {0} couldn't be sliced: {1}", [f.plate, f.error])}
+            </div>
+          ))}
+        </div>
+      )}
 
       {error && <Notice tone="err">{error}</Notice>}
       <button className="btn go" onClick={() => slice()} disabled={busy || !printerId}>

@@ -186,6 +186,13 @@ p { margin: 0 0 10px; }
 .print-live { padding: 14px 16px; }
 .print-live .strip-track { margin-top: 10px; height: 8px; }
 .slice-progress .strip-track { margin-top: 8px; height: 8px; }
+.plate-queued { margin-top: 2px; color: var(--ok); font-weight: 600; }
+.queued-here { margin: 4px 0 14px; padding: 10px 12px; border-radius: var(--radius-s); background: var(--panel-2); }
+.queued-here h3 { margin: 0 0 6px; font-size: 14px; }
+.queued-here-row { display: block; padding: 6px 0; color: inherit; text-decoration: none; }
+.queued-here-row + .queued-here-row { border-top: 1px solid var(--line); }
+.queued-here-row .strip-track { margin-top: 6px; height: 6px; }
+.queued-here-row.err { color: var(--err); }
 .strip-fill.indeterminate { width: 30%; animation: strip-slide 1.4s ease-in-out infinite; }
 @keyframes strip-slide { from { left: -30%; } to { left: 100%; } }
 @media (prefers-reduced-motion: reduce) { .strip-fill.indeterminate { animation: none; width: 100%; opacity: 0.5; } }

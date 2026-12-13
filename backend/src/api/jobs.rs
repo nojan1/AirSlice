@@ -427,6 +427,11 @@ pub struct QueueView {
     filaments: Vec<crate::models::SlicedFilament>,
     has_thumbnail: bool,
     plate_label: Option<String>,
+    /// The plate of the file it prints, also while slicing.
+    file_plate: Option<u32>,
+    /// The job it was queued from (a page's "Queue plate N").
+    #[serde(skip_serializing_if = "Option::is_none")]
+    copied_from: Option<String>,
     /// Came sliced: can't be sliced again for another printer type.
     presliced: bool,
     /// Whether the loaded filament matches (or a person chose the trays).
@@ -499,6 +504,8 @@ pub async fn queue(State(state): State<Shared>, Query(q): Query<QueueQuery>) -> 
                             .map(|p| p.has_thumbnail)
                             .unwrap_or(false),
                         plate_label: job.plate_label.clone(),
+                        file_plate: jobs::job_plate(job),
+                        copied_from: job.copied_from.clone(),
                         presliced: slice.is_some_and(|s| s.settings == "presliced") || job.inspection.as_ref().is_some_and(|i| i.kind == "sliced"),
                         filament_ok: true,
                         filament_warnings: vec![],
@@ -1047,6 +1054,9 @@ pub struct SliceAllBody {
     /// Plates to include; all when omitted.
     #[serde(default)]
     plates: Option<Vec<u32>>,
+    /// Queue copies and leave this job as it is ("Queue plate N" from its page).
+    #[serde(default)]
+    keep: bool,
 }
 
 /// Slice every plate (or the listed ones) and queue them in order.
@@ -1055,7 +1065,7 @@ pub async fn slice_all(
     Path(id): Path<String>,
     Json(body): Json<SliceAllBody>,
 ) -> ApiResult<Json<Vec<Job>>> {
-    let jobs = jobs::slice_all(&state, &id, body.options, body.plates).await.map_err(bad)?;
+    let jobs = jobs::slice_all(&state, &id, body.options, body.plates, body.keep).await.map_err(bad)?;
     Ok(Json(jobs))
 }
 

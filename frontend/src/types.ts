@@ -234,6 +234,10 @@ export interface QueueEntry {
   filaments: SlicedFilament[];
   has_thumbnail: boolean;
   plate_label?: string | null;
+  /** The plate of the file it prints, also while slicing. */
+  file_plate?: number | null;
+  /** The job it was queued from (a page's "Queue plate N"). */
+  copied_from?: string;
   /** Came sliced: can't be sliced again for another printer type. */
   presliced: boolean;
   filament_ok: boolean;
