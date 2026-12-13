@@ -966,4 +966,6 @@ export const sv: Record<string, string> = {
   "In the queue, number {0}": "I kön, nummer {0}",
   "Plate {0} couldn't be sliced: {1}": "Platta {0} kunde inte slicas: {1}",
   "Slicing failed": "Slicningen misslyckades",
+  "It slices in the file's colour. Load the colour, or pick a tray.": "Den slicas i filens färg. Ladda färgen, eller välj ett fack.",
+  "A colour isn't loaded": "En färg är inte laddad",
 };

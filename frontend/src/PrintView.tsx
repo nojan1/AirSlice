@@ -811,6 +811,8 @@ function SliceOptions({ job, printers, onChange }: { job: Job; printers: Printer
   // One tray per filament of the file (a bare mesh has one); -1 = none.
   const [trayIds, setTrayIds] = useState<number[] | null>(null);
   const [traysTouched, setTraysTouched] = useState(false);
+  // Colours no tray holds (left unpicked by the suggestion), as the server words them.
+  const [colourWarnings, setColourWarnings] = useState<string[]>([]);
   const [showTrays, setShowTrays] = useState(false);
   const [copies, setCopies] = useState(1);
   const [openFile, setOpenFile] = useState(BASE_FILE);
@@ -911,7 +913,10 @@ function SliceOptions({ job, printers, onChange }: { job: Job; printers: Printer
       .get<Suggestion>(`jobs/${job.id}/tray-suggestion?printer_id=${encodeURIComponent(printer.id)}`)
       // Only trays with filament in them: without AMS data the suggestion
       // falls back to the (unknown) external spool.
-      .then((s) => setTrayIds(s.ams_mapping.slice(0, slots.length).map((id) => (loaded.some((t) => t.id === id) ? id : -1))))
+      .then((s) => {
+        setTrayIds(s.ams_mapping.slice(0, slots.length).map((id) => (loaded.some((t) => t.id === id) ? id : -1)));
+        setColourWarnings(s.warnings);
+      })
       .catch(() => setTrayIds(slots.map(() => -1)));
   }, [printer?.id, trayKey, traysTouched, job.id]);
 
@@ -1135,7 +1140,16 @@ function SliceOptions({ job, printers, onChange }: { job: Job; printers: Printer
 
       {printer && slots.length > 0 && (
         <>
-          <h2>{shownSlots === 1 ? tr("Filament") : tr("Filaments")}</h2>
+          {(() => {
+            // Only the plate's own colours, and only while the slot is still unpicked.
+            const missing = colourWarnings.filter((w) => slots.some((_, i) => onPlate(i) && (trayIds?.[i] ?? -1) < 0 && w.includes(`filament ${i + 1} `)));
+            return (
+              <h2 className="row" style={{ gap: 8, alignItems: "center" }}>
+                {shownSlots === 1 ? tr("Filament") : tr("Filaments")}
+                {missing.length > 0 && <WarnTip lines={[...missing, tr("It slices in the file's colour. Load the colour, or pick a tray.")]} label={tr("A colour isn't loaded")} />}
+              </h2>
+            );
+          })()}
           {shownSlots < slots.length && <p className="faint small" style={{ margin: "-4px 0 8px" }}>{(alsoPlates.length ? tr("These plates use {0} of the file's {1} filaments.", [shownSlots, slots.length]) : tr("This plate uses {0} of the file's {1} filaments.", [shownSlots, slots.length]))}</p>}
           {loaded.length === 0 ? (
             <Notice tone="warn">

@@ -948,12 +948,27 @@ pub async fn tray_suggestion(
     Query(q): Query<TraySuggestionQuery>,
 ) -> ApiResult<Json<MappingSuggestion>> {
     let job = jobs::get_job(&state, &id).await.ok_or_else(|| AppError::not_found("job not found"))?;
-    let insp = job.inspection.ok_or_else(|| AppError::bad_request("file is not downloaded yet"))?;
+    let insp = job.inspection.clone().ok_or_else(|| AppError::bad_request("file is not downloaded yet"))?;
     let printer = jobs::find_printer(&state, q.printer_id.as_deref()).await.map_err(bad)?;
     let status = state.printers.status(&printer.id).await;
+    let design = jobs::design_colours(&job);
     let filaments = suggestion_filaments(&insp);
     let slots = filaments.len() as u32;
-    Ok(Json(mapping::suggest_with(&filaments, slots, &status, &[])))
+    let mut s = mapping::suggest_with(&filaments, slots, &status, &[]);
+    // A colour no tray holds stays unpicked: the page would send the nearest
+    // tray as chosen, and chosen trays aren't checked after slicing, so a
+    // green part printed black from a queue without a word.
+    for f in &filaments {
+        let i = f.id as usize - 1;
+        let mut one = mapping::MappingSuggestion { ams_mapping: s.ams_mapping.clone(), use_ams: s.use_ams, warnings: vec![], complete: true };
+        mapping::check_colours(&mut one, std::slice::from_ref(f), &design, &status);
+        if !one.complete && let Some(t) = s.ams_mapping.get_mut(i) {
+            *t = -1;
+            s.warnings.extend(one.warnings);
+            s.complete = false;
+        }
+    }
+    Ok(Json(s))
 }
 
 /// The file's filaments as the mapping sees them; a bare mesh is one
