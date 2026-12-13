@@ -472,6 +472,11 @@ screenshots).
   or removed; when sliced it turns Queued in place (`auto_queue` cleared, `events::sliced` still sent). `dequeue` clears
   `auto_queue`; `start_next` and the printer card skip items still slicing; `recover` drops places whose job isn't
   Queued/Sliced (slicing interrupted by a restart).
+- "Queue plate N" on a file's page (`slice-all` with `keep: true`): each plate becomes a copy (`copied_from`, `auto_slice` holds
+  its plate while slicing) and the page's own job stays Ready, so plate after plate can be queued; the page polls `queue`
+  (`QueueView::copied_from`/`file_plate`) for its list, plate badges and failed slices. "Queue all plates" still uses the job.
+- Before slicing, `tray-suggestion` leaves a slot unpicked (-1, warning) when no tray is within `SAME_COLOUR` of its colour:
+  the page sends its trays as chosen, and chosen trays aren't checked after slicing.
 - Colours in matching: `mapping::suggest_with` matches by material only (colour is a tie-break). `jobs::suggest_for` adds
   `mapping::check_colours` for slots without a pinned tray: tray vs the *project's* colour (`jobs::design_colours`, since a
   slice made with trays records their colours) ΔE > `colors::SAME_COLOUR` (35) → warning "No yellow PLA is loaded…",
