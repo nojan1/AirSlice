@@ -265,7 +265,7 @@ screenshots).
   off the plate are still sent, so "next plate" keeps them.
 - Several filaments on one tray: re-slicing with the same colours changes nothing, since Orca's CLI
   keeps the project's `flush_volumes_matrix` and still changes tool (t-rex plate: 132 g, 10.2 h,
-  255 changes at any colours; zeroing the matrix alone 52 g, 8 h, 223 changes). `jobs::merged_slots` +
+  255 changes at any colours; zeroing the matrix alone 52 g, 8 h, 223 changes). `jobs::merged_slots_on` (only the plate's own slots, `plate_slots`: plate 2's lone slot 5 sharing slot 1's tray became slot 1 and showed slot 1's project colour, 2026-12-13) +
   `threemf::merge_filaments` move `extruder` values and layer changes to the first slot on that tray and
   zero the matrix between them. Painted triangles keep their slot (not remapped), so they change without
   purging. Colours chosen after slicing: another colour count re-slices (`POST jobs/{id}/slice-with-trays`,
