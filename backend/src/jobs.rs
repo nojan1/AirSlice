@@ -667,13 +667,34 @@ fn extra_slots(base_trays: &[i32], base_slots: usize, trays: &[Option<i32>]) -> 
 
 /// When slots print from one tray: the slot each one becomes (the first with
 /// that tray). Empty when every tray is used once. Slots without a tray stay.
-fn merged_slots(trays: &[i32]) -> Vec<u32> {
+/// Only slots the plate(s) use (`on_plate`) merge: a slot off the plate keeps
+/// its number, or plate 2's yellow part would print as slot 1 (orange in the
+/// project) just because both slots were given the same tray.
+fn merged_slots_on(trays: &[i32], on_plate: Option<&[u32]>) -> Vec<u32> {
+    let masked: Vec<i32>;
+    let trays = match on_plate {
+        Some(slots) => {
+            masked = trays.iter().enumerate().map(|(i, t)| if slots.contains(&(i as u32 + 1)) { *t } else { -1 }).collect();
+            &masked
+        }
+        None => trays,
+    };
     let map: Vec<u32> = trays
         .iter()
         .enumerate()
         .map(|(i, t)| if *t < 0 { i as u32 + 1 } else { trays.iter().position(|o| o == t).unwrap_or(i) as u32 + 1 })
         .collect();
     if map.iter().enumerate().any(|(i, s)| *s != i as u32 + 1) { map } else { Vec::new() }
+}
+
+/// The filament slots the plate and the plates printed with it use; `None` when
+/// a plate doesn't tell (painted models, colour changes per layer).
+fn plate_slots(inspection: &Inspection, plate: u32, also: &[u32]) -> Option<Vec<u32>> {
+    let mut slots = Vec::new();
+    for p in inspection.plates.iter().filter(|p| p.index == plate || also.contains(&p.index)) {
+        slots.extend(p.filaments.clone()?);
+    }
+    Some(slots)
 }
 
 /// Slice a sliced job again with the trays chosen for it after all, so its
@@ -711,7 +732,7 @@ pub async fn slice_with_trays(state: &Shared, id: &str, mapping: &[i32], extra_t
         })
         .collect();
     // Slots merged last time aren't listed for choosing: they follow the slot they became.
-    let merged = merged_slots(&old_base);
+    let merged = merged_slots_on(&old_base, plate_slots(&inspection, asked.plate.unwrap_or(sliced.plate), &asked.also_plates).as_deref());
     let base: Vec<i32> = (0..base_slots)
         .map(|i| match (mapping.get(i).copied().unwrap_or(-1), merged.get(i)) {
             (t, Some(to)) if t < 0 => mapping.get(*to as usize - 1).copied().unwrap_or(-1),
@@ -970,7 +991,7 @@ pub async fn slice(state: &Shared, id: &str, opts: SliceOptions) -> anyhow::Resu
         (Some(t), _) => (t.filaments, Some(t.preferred), t.note),
         (None, _) => (Vec::new(), None, String::new()),
     };
-    let merge = merged_slots(preferred_trays.as_deref().unwrap_or(&[]));
+    let merge = merged_slots_on(preferred_trays.as_deref().unwrap_or(&[]), plate_slots(&inspection, plate, &also_plates).as_deref());
     let mut base_file_slots: Vec<u32> = (1..=base_slots as u32).map(|s| merge.get(s as usize - 1).copied().unwrap_or(s)).collect();
     base_file_slots.dedup();
     base_file_slots.sort();
@@ -2466,6 +2487,16 @@ pub async fn queue_next_plate(state: &Shared, id: &str) -> anyhow::Result<Job> {
         Some(n) => format!("plate {}: {n}", plate.index),
         None => format!("plate {}", plate.index),
     };
+    // Trays seen for the printed plate's own slots carry over; the rest were
+    // only the picker's fill-in and carry over where they hold the slot's colour.
+    let tray_ids = match (&sliced.preferred_trays, &job.inspection) {
+        (Some(t), Some(insp)) => {
+            let printed = plate_slots(insp, sliced.options.as_ref().and_then(|o| o.plate).unwrap_or(sliced.plate), &[]);
+            let fitting = trays_for_other_plates(t, &design_colours(&job), &state.printers.status(&sliced.printer_id).await);
+            Some(t.iter().zip(&fitting).enumerate().map(|(i, (seen, fit))| if printed.as_ref().is_some_and(|p| p.contains(&(i as u32 + 1))) { *seen } else { *fit }).collect())
+        }
+        (t, _) => t.clone(),
+    };
     let opts = SliceOptions {
         printer_id: Some(sliced.printer_id.clone()),
         plate: Some(plate.index),
@@ -2474,7 +2505,7 @@ pub async fn queue_next_plate(state: &Shared, id: &str) -> anyhow::Result<Job> {
         filament_profile: None,
         transform: Default::default(),
         tray_id: None,
-        tray_ids: sliced.preferred_trays.clone(),
+        tray_ids,
         objects: None,
         bed_type: sliced.bed_type.clone(),
         tweaks: sliced.tweaks.clone(),
@@ -2702,13 +2733,16 @@ mod tests {
 
     #[test]
     fn merges_slots_on_one_tray() {
-        assert_eq!(merged_slots(&[0, 1, 0, 1]), [1, 2, 1, 2]);
-        assert_eq!(merged_slots(&[2, 2, 2]), [1, 1, 1]);
+        assert_eq!(merged_slots_on(&[0, 1, 0, 1], None), [1, 2, 1, 2]);
+        assert_eq!(merged_slots_on(&[2, 2, 2], None), [1, 1, 1]);
         // No tray chosen isn't "the same tray".
-        assert_eq!(merged_slots(&[-1, -1, 3, 3]), [1, 2, 3, 3]);
-        assert!(merged_slots(&[0, 1, 2]).is_empty());
-        assert!(merged_slots(&[-1, -1]).is_empty());
-        assert!(merged_slots(&[]).is_empty());
+        assert_eq!(merged_slots_on(&[-1, -1, 3, 3], None), [1, 2, 3, 3]);
+        assert!(merged_slots_on(&[0, 1, 2], None).is_empty());
+        assert!(merged_slots_on(&[-1, -1], None).is_empty());
+        assert!(merged_slots_on(&[], None).is_empty());
+        // Only the plate's own slots merge: plate 2 printing slot 5 alone keeps slot 5.
+        assert!(merged_slots_on(&[3, 0, 2, 1, 3], Some(&[5])).is_empty());
+        assert_eq!(merged_slots_on(&[3, 0, 2, 1, 3], Some(&[1, 5])), [1, 2, 3, 4, 1]);
     }
 
     #[test]
