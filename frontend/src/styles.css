@@ -409,7 +409,9 @@ label.field > small { display: block; color: var(--ink-3); font-size: 13px; marg
 .star[aria-pressed="true"] { color: var(--plate); }
 
 .transform { margin: 4px 0 14px; padding: 8px 16px; }
-.tf-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--line); }
+.tf-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; padding: 8px 0; border-bottom: 1px solid var(--line); }
+.tf-row > :last-child { margin-left: auto; }
+.tf-angle .input { width: 60px; }
 .tf-label { font-weight: 620; }
 .tf-num { display: flex; align-items: center; gap: 4px; }
 .tf-num .input { width: 84px; min-height: 36px; padding: 6px 8px; text-align: right; }

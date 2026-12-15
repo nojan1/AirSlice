@@ -199,7 +199,17 @@ export interface MeshTransform {
   scale_percent?: number;
   copies?: number;
   rotate_z?: number;
+  /** Tipped over around X (front to back) and Y (sideways), degrees. */
+  rotate_x?: number;
+  rotate_y?: number;
   auto_orient?: boolean;
+}
+
+/** How one object of a project is turned: tipped around X, then Y, then turned around Z (degrees, counter-clockwise). */
+export interface Turn {
+  x?: number;
+  y?: number;
+  z?: number;
 }
 
 export interface QueuedPrintOptions {

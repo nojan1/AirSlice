@@ -106,7 +106,10 @@ fn tools() -> Value {
                 "bed_type": {"type": "string", "description": "Build plate, e.g. \"Textured PEI Plate\" (one of the printer's plates); the printer's default when omitted"},
                 "copies": {"type": "integer", "minimum": 1},
                 "scale_percent": {"type": "number", "description": "Meshes only (STL/OBJ/STEP)"},
-                "rotate_z": {"type": "number", "description": "Meshes only: rotation in degrees"},
+                "rotate_z": {"type": "number", "description": "Meshes only: rotation in degrees around the vertical axis"},
+                "rotate_x": {"type": "number", "description": "Meshes only: tip over around X (front to back), degrees"},
+                "rotate_y": {"type": "number", "description": "Meshes only: tip over around Y (sideways), degrees"},
+                "rotations": {"type": "object", "description": "3MF projects: object id → {x, y, z} degrees (counter-clockwise looking down each axis; x and y tip the object over, z turns it). Each object turns about its own middle and is put down on the plate", "additionalProperties": {"type": "object", "properties": {"x": {"type": "number"}, "y": {"type": "number"}, "z": {"type": "number"}}}},
                 "objects": {"type": "array", "items": {"type": "string"}, "description": "Object ids on the plate to print; all when omitted"},
                 "tray_ids": {"type": "array", "items": {"type": "integer"}, "description": "One tray per project filament to slice with its filament and colour (-1 = none chosen)"},
                 "tweaks": {"type": "object", "description": "Changes to the settings", "properties": {

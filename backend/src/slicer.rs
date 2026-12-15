@@ -350,6 +350,9 @@ pub struct SliceRequest<'a> {
     pub scale: Option<f64>,
     /// Rotation around Z in degrees.
     pub rotate_z: Option<f64>,
+    /// Tipping over around X and Y, degrees (before the turn around Z).
+    pub rotate_x: Option<f64>,
+    pub rotate_y: Option<f64>,
     /// Total copies on the plate.
     pub copies: u32,
     /// Other models to arrange on the plate with this one.
@@ -583,6 +586,32 @@ impl Slicer {
         }
         let mesh = !is_3mf(req.input);
         let mut transform = Transform::of(&req);
+        // OrcaSlicer 2.4.2 segfaults on --rotate, --rotate-x and --rotate-y
+        // (bare mesh or project, checked 2026-12-15), so a turned mesh becomes
+        // a project first and its build items are turned like a project's objects.
+        let mut prepared = false;
+        if mesh && (transform.rotate_x.is_some() || transform.rotate_y.is_some() || transform.rotate_z.is_some()) {
+            let prep = req.work_dir.join("mesh-turned");
+            reset_dir(&prep).await?;
+            let mut args = vec!["--export-3mf".to_string(), "mesh.3mf".into()];
+            args.extend(Transform { scale: transform.scale, orient: transform.orient, arrange: true, copies: 1, ..Transform::default() }.args());
+            args.extend(profile_args.iter().cloned());
+            args.extend(["--allow-newer-file".into(), "--outputdir".into(), prep.to_string_lossy().into_owned()]);
+            args.push(input.to_string_lossy().into_owned());
+            let run = self.run(&args, req.work_dir, &prep, None).await?;
+            let project = prep.join("mesh.3mf");
+            if run.error.is_some() || !project.exists() {
+                bail!("OrcaSlicer couldn't turn the model: {}", run.error.or_else(|| run.log_tail.last().cloned()).unwrap_or_default());
+            }
+            let turn = crate::models::Turn { x: transform.rotate_x.unwrap_or(0.0), y: transform.rotate_y.unwrap_or(0.0), z: transform.rotate_z.unwrap_or(0.0) };
+            let dest = req.work_dir.join("mesh-turned.3mf");
+            let (src, d) = (project.clone(), dest.clone());
+            tokio::task::spawn_blocking(move || crate::threemf::rotate_all(&src, &d, turn)).await??;
+            input = dest;
+            prepared = true;
+            // Placed again after turning; laying flat now would undo the turn.
+            transform = Transform { copies: transform.copies, arrange: true, ..Transform::default() };
+        }
         let mut plate = req.plate;
         let mut inputs: Vec<String> = Vec::new();
         let mut id_args: Vec<String> = Vec::new();
@@ -622,7 +651,7 @@ impl Slicer {
 
         // OrcaSlicer only repeats projects (--repetitions fails on a bare
         // mesh), so make the mesh a project first, with its size and turn.
-        if mesh && req.copies > 1 && !together {
+        if mesh && req.copies > 1 && !together && !prepared {
             let prep = req.work_dir.join("mesh");
             reset_dir(&prep).await?;
             let mut args = vec!["--export-3mf".to_string(), "mesh.3mf".into()];
@@ -1023,6 +1052,8 @@ struct Run {
 struct Transform {
     scale: Option<f64>,
     rotate_z: Option<f64>,
+    rotate_x: Option<f64>,
+    rotate_y: Option<f64>,
     copies: u32,
     arrange: bool,
     orient: bool,
@@ -1030,7 +1061,7 @@ struct Transform {
 
 impl Transform {
     fn of(req: &SliceRequest<'_>) -> Self {
-        Self { scale: req.scale, rotate_z: req.rotate_z, copies: req.copies, arrange: req.arrange, orient: req.orient }
+        Self { scale: req.scale, rotate_z: req.rotate_z, rotate_x: req.rotate_x, rotate_y: req.rotate_y, copies: req.copies, arrange: req.arrange, orient: req.orient }
     }
 
     /// Size and turn only, to make a mesh ready to go with other models.
@@ -1048,6 +1079,12 @@ impl Transform {
         let mut args = Vec::new();
         if let Some(s) = self.scale {
             args.extend(["--scale".to_string(), format!("{s:.4}")]);
+        }
+        if let Some(r) = self.rotate_x {
+            args.extend(["--rotate-x".to_string(), format!("{r:.2}")]);
+        }
+        if let Some(r) = self.rotate_y {
+            args.extend(["--rotate-y".to_string(), format!("{r:.2}")]);
         }
         if let Some(r) = self.rotate_z {
             args.extend(["--rotate".to_string(), format!("{r:.2}")]);
@@ -1264,6 +1301,8 @@ mod tests {
             orient: false,
             scale: Some(1.5),
             rotate_z: Some(90.0),
+            rotate_x: None,
+            rotate_y: None,
             copies: 3,
             extras: &[],
             merge: &[],

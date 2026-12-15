@@ -769,6 +769,47 @@ fn read_zip_text(zip: &mut zip::ZipArchive<std::fs::File>, name: &str) -> Option
     Some(s)
 }
 
+/// The points of each of `ids` (3MF object ids of build items) in the
+/// object's own frame: its parts placed, the build item's transform not
+/// applied. Modifiers and other non-printing parts are left out. Objects
+/// without a mesh are missing from the map.
+pub fn object_points(path: &Path, ids: &[String]) -> anyhow::Result<HashMap<String, Vec<[f32; 3]>>> {
+    let f = std::fs::File::open(path).with_context(|| format!("opening {}", path.display()))?;
+    let mut zip = zip::ZipArchive::new(f).context("not a valid 3MF file")?;
+    let settings = read_zip_text(&mut zip, "Metadata/model_settings.config").map(|t| parse_settings(&t)).unwrap_or_default();
+    let root = read_zip_model(&mut zip, "3D/3dmodel.model")?.ok_or_else(|| anyhow!("the 3MF has no 3D model"))?;
+    let mut files: HashMap<String, ModelFile> = HashMap::new();
+    let mut wanted: Vec<String> = ids.iter().filter_map(|id| root.objects.get(id)).flat_map(|o| o.components.iter().map(|c| c.0.clone())).filter(|p| !p.is_empty()).collect();
+    wanted.sort();
+    wanted.dedup();
+    for p in wanted {
+        if let Some(model) = read_zip_model(&mut zip, &p)? {
+            files.insert(p, model);
+        }
+    }
+    let mut out = HashMap::new();
+    for id in ids {
+        let Some(obj) = root.objects.get(id) else { continue };
+        let mut points: Vec<[f32; 3]> = Vec::new();
+        if let Some(m) = &obj.mesh {
+            points.extend(m.positions.as_chunks::<3>().0.iter().copied());
+        }
+        for (path, cid, ctf) in &obj.components {
+            if !settings.parts.get(&(id.clone(), cid.clone())).map(|p| p.1).unwrap_or(true) {
+                continue;
+            }
+            let file = if path.is_empty() { Some(&root) } else { files.get(path.as_str()) };
+            if let Some(m) = file.and_then(|f| f.objects.get(cid)).and_then(|o| o.mesh.as_ref()) {
+                points.extend(m.positions.as_chunks::<3>().0.iter().map(|p| ctf.apply(*p)));
+            }
+        }
+        if !points.is_empty() {
+            out.insert(id.clone(), points);
+        }
+    }
+    Ok(out)
+}
+
 /// Plate layout from a 3MF project or sliced file.
 /// `fallback_bed` is used when the file has no printable area.
 pub fn project_preview(path: &Path, plate: u32, fallback_bed: Bed) -> anyhow::Result<Preview> {

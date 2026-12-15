@@ -1,6 +1,6 @@
 import { Suspense, lazy, useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { api, findModelLink } from "./api";
-import type { ConnectionSettings, FilamentInfo, Job, MeshTransform, NextPlateSuggestion, PlateInfo, SliceTweaks, Printer, ProfileChoices, QueueEntry, ResolvedModel, SlicedFile, Spool as SpoolmanSpool, Suggestion, Tray, TrayFilament } from "./types";
+import type { Turn, ConnectionSettings, FilamentInfo, Job, MeshTransform, NextPlateSuggestion, PlateInfo, SliceTweaks, Printer, ProfileChoices, QueueEntry, ResolvedModel, SlicedFile, Spool as SpoolmanSpool, Suggestion, Tray, TrayFilament } from "./types";
 import { CollectionPicker } from "./CollectionsView";
 import { PrintControls, PrinterSheet } from "./PrintersView";
 import { TrayPicker, TraysSheet, loadedTrays, money, plateName, roughCost, useCostSettings, usePlates, usePrinterSpools } from "./Trays";
@@ -855,10 +855,10 @@ function SliceOptions({ job, printers, onChange }: { job: Job; printers: Printer
   const [excluded, setExcluded] = useState<string[]>([]);
   useEffect(() => setExcluded([]), [plate]);
   // Projects: degrees each object (3MF id) is turned, counter-clockwise from above.
-  const [rotations, setRotations] = useState<Record<string, number>>({});
+  const [rotations, setRotations] = useState<Record<string, Turn>>({});
   useEffect(() => setRotations({}), [plate]);
   const plateObjects = insp.plates.find((p) => p.index === plate)?.objects ?? [];
-  const turned = Object.fromEntries(Object.entries(rotations).filter(([id, r]) => r % 360 !== 0 && plateObjects.some((o) => o.id === id) && !excluded.includes(id)));
+  const turned = Object.fromEntries(Object.entries(rotations).filter(([id, r]) => isTurned(r) && plateObjects.some((o) => o.id === id) && !excluded.includes(id)));
   const anyTurned = Object.keys(turned).length > 0;
   const objectLabels = labelObjects(plateObjects);
   const [trayProfiles, setTrayProfiles] = useState<TrayFilament[]>([]);
@@ -2029,6 +2029,8 @@ function cleanTransform(t: MeshTransform): MeshTransform {
   if (t.scale_percent && Math.abs(t.scale_percent - 100) > 0.01) out.scale_percent = t.scale_percent;
   if (t.copies && t.copies > 1) out.copies = t.copies;
   if (t.rotate_z && t.rotate_z % 360 !== 0) out.rotate_z = t.rotate_z;
+  if (t.rotate_x && t.rotate_x % 360 !== 0) out.rotate_x = t.rotate_x;
+  if (t.rotate_y && t.rotate_y % 360 !== 0) out.rotate_y = t.rotate_y;
   if (t.auto_orient !== undefined) out.auto_orient = t.auto_orient;
   return out;
 }
@@ -2052,13 +2054,51 @@ function CopiesStepper({ value, onChange }: { value: number; onChange: (n: numbe
   );
 }
 
-/** Turn objects of a project on the plate, 15° at a time or by any number. */
-function ObjectRotate({ objects, value, onChange }: { objects: { id: string; label: string }[]; value: Record<string, number>; onChange: (r: Record<string, number>) => void }) {
+const norm = (d: number) => ((Math.round(d) % 360) + 360) % 360;
+export const isTurned = (t?: Turn) => !!t && (norm(t.x ?? 0) !== 0 || norm(t.y ?? 0) !== 0 || norm(t.z ?? 0) !== 0);
+
+/** Degrees with ⟲ / ⟳ 15° steps, a number field and a 90° step. */
+function AngleStepper({ label, value, onChange, left, right }: { label: string; value: number; onChange: (d: number) => void; left: string; right: string }) {
+  const deg = norm(value);
+  return (
+    <div className="tf-row">
+      <span className="tf-label">{label}</span>
+      <div className="row" style={{ gap: 6 }}>
+        <button type="button" className="btn small" aria-label={left} onClick={() => onChange(norm(deg + 15))}>
+          ⟲
+        </button>
+        <label className="tf-num tf-angle">
+          <input
+            className="input num"
+            type="number"
+            inputMode="numeric"
+            min={0}
+            max={359}
+            value={deg}
+            onChange={(e) => onChange(norm(Number(e.target.value) || 0))}
+            aria-label={tr("{0} in degrees", [label])}
+          />
+          <span>°</span>
+        </label>
+        <button type="button" className="btn small" aria-label={right} onClick={() => onChange(norm(deg - 15))}>
+          ⟳
+        </button>
+        <button type="button" className="btn small" onClick={() => onChange(norm(deg - 90))}>
+          90°
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/** Turn and tip over objects of a project on the plate. */
+function ObjectRotate({ objects, value, onChange }: { objects: { id: string; label: string }[]; value: Record<string, Turn>; onChange: (r: Record<string, Turn>) => void }) {
   const [picked, setPicked] = useState("");
   const id = objects.some((o) => o.id === picked) ? picked : objects[0]?.id;
   if (!id) return null;
-  const deg = ((Math.round(value[id] ?? 0) % 360) + 360) % 360;
-  const set = (d: number) => onChange({ ...value, [id]: ((Math.round(d) % 360) + 360) % 360 });
+  const turn = value[id] ?? {};
+  const set = (patch: Turn) => onChange({ ...value, [id]: { ...turn, ...patch } });
+  const describe = (t?: Turn) => (isTurned(t) ? ` (${[t!.x, t!.y, t!.z].map((d) => `${norm(d ?? 0)}°`).join(" / ")})` : "");
   return (
     <>
       {objects.length > 1 && (
@@ -2068,39 +2108,23 @@ function ObjectRotate({ objects, value, onChange }: { objects: { id: string; lab
             {objects.map((o) => (
               <option key={o.id} value={o.id}>
                 {o.label}
-                {value[o.id] && value[o.id] % 360 ? ` (${(((value[o.id] % 360) + 360) % 360).toFixed(0)}°)` : ""}
+                {describe(value[o.id])}
               </option>
             ))}
           </select>
         </div>
       )}
-      <div className="tf-row">
-        <span className="tf-label">{tr("Rotate")}</span>
-        <div className="row" style={{ gap: 6 }}>
-          <button type="button" className="btn small" aria-label={tr("Turn left 15°")} onClick={() => set(deg + 15)}>
-            ⟲
+      <AngleStepper label={tr("Rotate")} value={turn.z ?? 0} onChange={(z) => set({ z })} left={tr("Turn left 15°")} right={tr("Turn right 15°")} />
+      <AngleStepper label={tr("Tip forward")} value={turn.x ?? 0} onChange={(x) => set({ x })} left={tr("Tip back 15°")} right={tr("Tip forward 15°")} />
+      <AngleStepper label={tr("Tip sideways")} value={turn.y ?? 0} onChange={(y) => set({ y })} left={tr("Tip right 15°")} right={tr("Tip left 15°")} />
+      {isTurned(turn) && (
+        <p className="faint small" style={{ margin: 0 }}>
+          {tr("A tipped object is put down flat on the plate where it was. Check that it doesn't touch its neighbours.")}{" "}
+          <button type="button" className="linkish small" onClick={() => onChange({ ...value, [id]: {} })}>
+            {tr("Undo turning")}
           </button>
-          <label className="tf-num">
-            <input
-              className="input num"
-              type="number"
-              inputMode="numeric"
-              min={0}
-              max={359}
-              value={deg}
-              onChange={(e) => set(Number(e.target.value) || 0)}
-              aria-label={tr("Rotation in degrees")}
-            />
-            <span>°</span>
-          </label>
-          <button type="button" className="btn small" aria-label={tr("Turn right 15°")} onClick={() => set(deg - 15)}>
-            ⟳
-          </button>
-          <button type="button" className="btn small" onClick={() => set(deg - 90)}>
-            {tr("90°")}
-          </button>
-        </div>
-      </div>
+        </p>
+      )}
     </>
   );
 }
@@ -2109,7 +2133,9 @@ function TransformControls({ value, onChange }: { value: MeshTransform; onChange
   const scale = value.scale_percent ?? 100;
   const copies = value.copies ?? 1;
   const rotate = value.rotate_z ?? 0;
-  const orient = value.auto_orient ?? rotate === 0;
+  const tipX = value.rotate_x ?? 0;
+  const tipY = value.rotate_y ?? 0;
+  const orient = value.auto_orient ?? (rotate === 0 && tipX === 0 && tipY === 0);
   const set = (patch: Partial<MeshTransform>) => onChange({ ...value, ...patch });
   return (
     <div className="panel transform">
@@ -2148,9 +2174,26 @@ function TransformControls({ value, onChange }: { value: MeshTransform; onChange
           ))}
         </div>
       </div>
+      {(
+        [
+          ["rotate_x", tr("Tip forward"), tipX],
+          ["rotate_y", tr("Tip sideways"), tipY],
+        ] as const
+      ).map(([key, label, cur]) => (
+        <div className="tf-row" key={key}>
+          <span className="tf-label">{label}</span>
+          <div className="segmented" role="group" aria-label={label}>
+            {[0, 90, 180, 270].map((r) => (
+              <button key={r} type="button" aria-pressed={cur === r} onClick={() => set({ [key]: r, auto_orient: r === 0 ? undefined : false })}>
+                {r}°
+              </button>
+            ))}
+          </div>
+        </div>
+      ))}
       <label className="check">
         <input type="checkbox" checked={orient} onChange={(e) => set({ auto_orient: e.target.checked })} />
-        <span>{tr("Lay flat automatically{0}", [rotate !== 0 && orient ? tr(" (may undo the rotation)") : ""])}</span>
+        <span>{tr("Lay flat automatically{0}", [(rotate !== 0 || tipX !== 0 || tipY !== 0) && orient ? tr(" (may undo the rotation)") : ""])}</span>
       </label>
     </div>
   );
@@ -2261,6 +2304,8 @@ function describeTransform(t: MeshTransform): string {
   const parts: string[] = [];
   if (t.scale_percent && Math.abs(t.scale_percent - 100) > 0.01) parts.push(tr("Size {0} %", [Math.round(t.scale_percent)]));
   if (t.copies && t.copies > 1) parts.push(`${t.copies} copies`);
+  if (t.rotate_x && t.rotate_x % 360 !== 0) parts.push(tr("tipped {0}° forward", [norm(t.rotate_x)]));
+  if (t.rotate_y && t.rotate_y % 360 !== 0) parts.push(tr("tipped {0}° sideways", [norm(t.rotate_y)]));
   if (t.rotate_z && t.rotate_z % 360 !== 0) parts.push(`rotated ${Math.round(((t.rotate_z % 360) + 360) % 360)}°`);
   return parts.join(", ");
 }

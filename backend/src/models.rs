@@ -718,6 +718,12 @@ pub struct MeshTransform {
     /// Rotation around the vertical axis in degrees.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rotate_z: Option<f64>,
+    /// Tipping over: rotation around the plate's X axis (front to back), degrees.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rotate_x: Option<f64>,
+    /// Tipping over: rotation around the plate's Y axis (left to right), degrees.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rotate_y: Option<f64>,
     /// Let the slicer pick the best orientation (default on; turned off
     /// automatically when a rotation is given, since it would undo it).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -732,17 +738,26 @@ impl MeshTransform {
         self.copies.unwrap_or(1).max(1)
     }
     pub fn rotation(&self) -> Option<f64> {
-        self.rotate_z.map(|r| r.rem_euclid(360.0)).filter(|r| r.abs() > 0.001)
+        turn_of(self.rotate_z)
+    }
+    pub fn tilt_x(&self) -> Option<f64> {
+        turn_of(self.rotate_x)
+    }
+    pub fn tilt_y(&self) -> Option<f64> {
+        turn_of(self.rotate_y)
+    }
+    fn turned(&self) -> bool {
+        self.rotation().is_some() || self.tilt_x().is_some() || self.tilt_y().is_some()
     }
     pub fn orient(&self) -> bool {
-        self.auto_orient.unwrap_or(self.rotation().is_none())
+        self.auto_orient.unwrap_or(!self.turned())
     }
     /// Scale or rotation set; only meshes support those.
     pub fn changes_shape(&self) -> bool {
-        self.scale_factor().is_some() || self.rotation().is_some() || self.auto_orient.is_some()
+        self.scale_factor().is_some() || self.turned() || self.auto_orient.is_some()
     }
     pub fn is_identity(&self) -> bool {
-        self.scale_factor().is_none() && self.copies() == 1 && self.rotation().is_none() && self.auto_orient.is_none()
+        self.scale_factor().is_none() && self.copies() == 1 && !self.turned() && self.auto_orient.is_none()
     }
     pub fn validate(&self) -> Result<(), String> {
         if let Some(p) = self.scale_percent
@@ -753,10 +768,9 @@ impl MeshTransform {
             && !(1..=50).contains(&c) {
                 return Err("copies must be between 1 and 50".into());
             }
-        if let Some(r) = self.rotate_z
-            && !r.is_finite() {
-                return Err("rotation must be a number of degrees".into());
-            }
+        if [self.rotate_z, self.rotate_x, self.rotate_y].iter().flatten().any(|r| !r.is_finite()) {
+            return Err("rotation must be a number of degrees".into());
+        }
         Ok(())
     }
     /// "150 %, 3 copies, rotated 90°"
@@ -768,10 +782,71 @@ impl MeshTransform {
         if self.copies() > 1 {
             parts.push(format!("{} copies", self.copies()));
         }
+        if let Some(r) = self.tilt_x() {
+            parts.push(format!("tipped {r:.0}° front to back"));
+        }
+        if let Some(r) = self.tilt_y() {
+            parts.push(format!("tipped {r:.0}° sideways"));
+        }
         if let Some(r) = self.rotation() {
             parts.push(format!("rotated {r:.0}°"));
         }
         parts.join(", ")
+    }
+}
+
+/// Degrees in 0..360, `None` for no turn.
+fn turn_of(deg: Option<f64>) -> Option<f64> {
+    deg.map(|r| r.rem_euclid(360.0)).filter(|r| r.abs() > 0.001 && (360.0 - r).abs() > 0.001)
+}
+
+/// How one object of a project is turned, degrees counter-clockwise looking
+/// down each axis: tipped over around X, then Y, then turned around Z. A bare
+/// number is a turn around Z.
+#[derive(Debug, Clone, Copy, Default, Serialize, PartialEq)]
+pub struct Turn {
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub x: f64,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub y: f64,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub z: f64,
+}
+
+fn is_zero(v: &f64) -> bool {
+    *v == 0.0
+}
+
+impl<'de> Deserialize<'de> for Turn {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum Raw {
+            Z(f64),
+            Axes {
+                #[serde(default)]
+                x: f64,
+                #[serde(default)]
+                y: f64,
+                #[serde(default)]
+                z: f64,
+            },
+        }
+        Ok(match Raw::deserialize(d)? {
+            Raw::Z(z) => Turn { z, ..Default::default() },
+            Raw::Axes { x, y, z } => Turn { x, y, z },
+        })
+    }
+}
+
+impl Turn {
+    pub fn is_finite(&self) -> bool {
+        self.x.is_finite() && self.y.is_finite() && self.z.is_finite()
+    }
+    /// Each axis in 0..360, `None` when nothing turns.
+    pub fn normalized(&self) -> Option<Turn> {
+        let t = Turn { x: turn_of(Some(self.x)).unwrap_or(0.0), y: turn_of(Some(self.y)).unwrap_or(0.0), z: turn_of(Some(self.z)).unwrap_or(0.0) };
+        (t != Turn::default()).then_some(t)
     }
 }
 
@@ -826,7 +901,7 @@ pub struct SliceOptions {
     /// Projects: degrees to turn objects (3MF ids) around the vertical axis,
     /// counter-clockwise seen from above, each about its own centre.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub rotations: BTreeMap<String, f64>,
+    pub rotations: BTreeMap<String, Turn>,
     /// Build plate to slice for; the printer's default plate when omitted.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bed_type: Option<String>,
@@ -1168,7 +1243,7 @@ mod tests {
         assert!(t.orient());
         let t = MeshTransform { scale_percent: Some(100.0), copies: Some(1), ..Default::default() };
         assert!(t.is_identity(), "100 % and one copy change nothing");
-        let t = MeshTransform { scale_percent: Some(150.0), copies: Some(3), rotate_z: Some(-90.0), auto_orient: None };
+        let t = MeshTransform { scale_percent: Some(150.0), copies: Some(3), rotate_z: Some(-90.0), auto_orient: None, ..Default::default() };
         assert_eq!(t.scale_factor(), Some(1.5));
         assert_eq!(t.rotation(), Some(270.0));
         assert!(!t.orient(), "a manual rotation turns auto-orient off");

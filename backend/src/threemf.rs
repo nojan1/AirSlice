@@ -1,7 +1,7 @@
 //! Reading Bambu/Orca 3MF projects: plates, thumbnails, settings, and the
 //! slice results written by the slicer.
 
-use crate::models::{FilamentInfo, Inspection, PlateInfo, PlateObject, SlicedFilament};
+use crate::models::{FilamentInfo, Inspection, PlateInfo, PlateObject, SlicedFilament, Turn};
 use anyhow::{Context, anyhow};
 use quick_xml::events::{BytesStart, Event};
 use std::{
@@ -461,22 +461,26 @@ pub fn keep_plate_objects(src: &Path, dest: &Path, plate: u32, keep: &[String]) 
     })
 }
 
-/// Copies the project with the build items of `turns` (object id, degrees)
-/// rotated around the vertical axis, counter-clockwise seen from above. Each
-/// item turns about its own position: Bambu Studio and OrcaSlicer keep an
-/// object's mesh centred on its origin, so that is the object's middle.
-pub fn rotate_objects(src: &Path, dest: &Path, turns: &[(String, f64)]) -> anyhow::Result<()> {
+/// Copies the project with the build items of `turns` turned: tipped over
+/// around X, then Y, then turned around Z (degrees, counter-clockwise looking
+/// down each axis). Each item keeps the middle of its footprint where it was
+/// and its lowest point at the same height, so a tipped object lies on the
+/// plate again. Without points (no mesh found) it turns about its origin.
+pub fn rotate_objects(src: &Path, dest: &Path, turns: &[(String, Turn)]) -> anyhow::Result<()> {
+    let ids: Vec<String> = turns.iter().map(|(id, _)| id.clone()).collect();
+    let points = crate::preview::object_points(src, &ids)?;
     let item = regex::Regex::new(r#"<item\b[^>]*>"#)?;
     let object_id = regex::Regex::new(r#"\bobjectid="([^"]*)""#)?;
     let transform = regex::Regex::new(r#"\btransform="([^"]*)""#)?;
     rewrite(src, dest, &["3D/3dmodel.model"], |_, text| {
         let edited = item.replace_all(&text, |m: &regex::Captures| {
             let tag = &m[0];
-            let Some(deg) = object_id.captures(tag).and_then(|c| turns.iter().find(|(id, _)| *id == c[1]).map(|(_, d)| *d)) else {
+            let Some((id, turn)) = object_id.captures(tag).and_then(|c| turns.iter().find(|(id, _)| *id == c[1])) else {
                 return tag.to_string();
             };
             let current = transform.captures(tag).map(|c| c[1].to_string());
-            let turned = turn_transform(current.as_deref().unwrap_or("1 0 0 0 1 0 0 0 1 0 0 0"), deg);
+            let pts = points.get(id).map(Vec::as_slice).unwrap_or(&[]);
+            let turned = turn_transform(current.as_deref().unwrap_or("1 0 0 0 1 0 0 0 1 0 0 0"), turn, pts);
             match current {
                 Some(_) => transform.replace(tag, format!(r#"transform="{turned}""#).as_str()).into_owned(),
                 None => tag.replacen("<item", &format!(r#"<item transform="{turned}""#), 1),
@@ -486,27 +490,77 @@ pub fn rotate_objects(src: &Path, dest: &Path, turns: &[(String, f64)]) -> anyho
     })
 }
 
-/// A 3MF transform ("m00 m01 m02 m10 … m32", points as rows: p·M + t) turned
-/// by `deg` about its own translation.
-fn turn_transform(raw: &str, deg: f64) -> String {
+/// `rotate_objects` with every build item of the file turned the same way.
+pub fn rotate_all(src: &Path, dest: &Path, turn: Turn) -> anyhow::Result<()> {
+    let model = {
+        let mut zip = open(src)?;
+        read_text(&mut zip, "3D/3dmodel.model").unwrap_or_default()
+    };
+    let item = regex::Regex::new(r#"<item\b[^>]*\bobjectid="([^"]*)""#)?;
+    let mut ids: Vec<String> = item.captures_iter(&model).map(|c| c[1].to_string()).collect();
+    ids.dedup();
+    let turns: Vec<(String, Turn)> = ids.into_iter().map(|id| (id, turn)).collect();
+    rotate_objects(src, dest, &turns)
+}
+
+/// A 3MF transform ("m00 m01 m02 m10 … m32", points as rows: p·L + t) turned
+/// by `turn`, re-placed as `rotate_objects` says from the object's `points`.
+fn turn_transform(raw: &str, turn: &Turn, points: &[[f32; 3]]) -> String {
     let mut m: Vec<f64> = raw.split_whitespace().filter_map(|v| v.parse().ok()).collect();
     if m.len() != 12 {
         m = vec![1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0];
     }
-    let (s, c) = deg.to_radians().sin_cos();
-    for row in 0..3 {
-        let (x, y) = (m[row * 3], m[row * 3 + 1]);
-        m[row * 3] = x * c - y * s;
-        m[row * 3 + 1] = x * s + y * c;
+    let old: [f64; 9] = m[..9].try_into().unwrap();
+    // Row-vector rotations: X first, then Y, then Z.
+    let (sx, cx) = turn.x.to_radians().sin_cos();
+    let (sy, cy) = turn.y.to_radians().sin_cos();
+    let (sz, cz) = turn.z.to_radians().sin_cos();
+    let rx = [1.0, 0.0, 0.0, 0.0, cx, sx, 0.0, -sx, cx];
+    let ry = [cy, 0.0, -sy, 0.0, 1.0, 0.0, sy, 0.0, cy];
+    let rz = [cz, sz, 0.0, -sz, cz, 0.0, 0.0, 0.0, 1.0];
+    let new = mul3(&mul3(&mul3(&old, &rx), &ry), &rz);
+    m[..9].copy_from_slice(&new);
+    if let (Some(a), Some(b)) = (extent(&old, points), extent(&new, points)) {
+        m[9] += (a[0] + a[3]) / 2.0 - (b[0] + b[3]) / 2.0;
+        m[10] += (a[1] + a[4]) / 2.0 - (b[1] + b[4]) / 2.0;
+        m[11] += a[2] - b[2];
     }
     m.iter()
         .map(|v| {
-            let v = if v.abs() < 1e-12 { 0.0 } else { *v };
-            let t = format!("{v:.9}");
-            t.trim_end_matches('0').trim_end_matches('.').to_string()
+            let v = if v.abs() < 1e-9 { 0.0 } else { *v };
+            let t = format!("{v:.6}");
+            let t = t.trim_end_matches('0').trim_end_matches('.');
+            if t == "-0" { "0".to_string() } else { t.to_string() }
         })
         .collect::<Vec<_>>()
         .join(" ")
+}
+
+fn mul3(a: &[f64; 9], b: &[f64; 9]) -> [f64; 9] {
+    let mut r = [0.0; 9];
+    for i in 0..3 {
+        for j in 0..3 {
+            r[i * 3 + j] = (0..3).map(|k| a[i * 3 + k] * b[k * 3 + j]).sum();
+        }
+    }
+    r
+}
+
+/// [minx, miny, minz, maxx, maxy, maxz] of `points` · `l` (no translation).
+fn extent(l: &[f64; 9], points: &[[f32; 3]]) -> Option<[f64; 6]> {
+    if points.is_empty() {
+        return None;
+    }
+    let mut e = [f64::MAX, f64::MAX, f64::MAX, f64::MIN, f64::MIN, f64::MIN];
+    for p in points {
+        let (x, y, z) = (p[0] as f64, p[1] as f64, p[2] as f64);
+        for j in 0..3 {
+            let v = x * l[j] + y * l[3 + j] + z * l[6 + j];
+            e[j] = e[j].min(v);
+            e[3 + j] = e[3 + j].max(v);
+        }
+    }
+    Some(e)
 }
 
 /// How many filaments a project has.
@@ -905,14 +959,25 @@ pub mod tests {
   <item objectid="4"/>
 </build></model>"#;
         make_3mf(&src, &[("3D/3dmodel.model", model.as_bytes())]);
-        rotate_objects(&src, &dest, &[("2".into(), 90.0), ("4".into(), 180.0)]).unwrap();
+        let z = |z: f64| Turn { z, ..Default::default() };
+        rotate_objects(&src, &dest, &[("2".into(), z(90.0)), ("4".into(), z(180.0))]).unwrap();
         let out = entry(&dest, "3D/3dmodel.model");
         // x → y, y → −x; the position stays.
         assert!(out.contains(r#"<item objectid="2" p:UUID="x" transform="0 1 0 -1 0 0 0 0 1 100 50 10" printable="1"/>"#), "{out}");
         assert!(out.contains(r#"transform="1 0 0 0 1 0 0 0 1 20 20 0""#));
         assert!(out.contains(r#"<item transform="-1 0 0 0 -1 0 0 0 1 0 0 0" objectid="4"/>"#), "{out}");
         // Turns add up with what's there.
-        assert_eq!(turn_transform("0 1 0 -1 0 0 0 0 1 5 6 7", 90.0), "-1 0 0 0 -1 0 0 0 1 5 6 7");
+        assert_eq!(turn_transform("0 1 0 -1 0 0 0 0 1 5 6 7", &z(90.0), &[]), "-1 0 0 0 -1 0 0 0 1 5 6 7");
+        // A 10 × 20 × 4 box off-centre in its frame, standing at (100, 50) on
+        // the plate: tipped forward 90° it is 20 tall, lies on the plate and
+        // keeps the middle of its footprint.
+        let pts: Vec<[f32; 3]> = [[0., 0., 0.], [10., 20., 4.], [0., 20., 0.], [10., 0., 4.]].to_vec();
+        let out = turn_transform("1 0 0 0 1 0 0 0 1 100 50 0", &Turn { x: 90.0, ..Default::default() }, &pts);
+        let v: Vec<f64> = out.split(' ').map(|x| x.parse().unwrap()).collect();
+        let l: [f64; 9] = v[..9].try_into().unwrap();
+        let e = extent(&l, &pts).unwrap();
+        assert_eq!((e[2] + v[11], e[5] + v[11]), (0.0, 20.0), "{out}");
+        assert_eq!(((e[0] + e[3]) / 2.0 + v[9], (e[1] + e[4]) / 2.0 + v[10]), (105.0, 60.0), "{out}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -6,7 +6,7 @@ import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { api } from "./api";
 import { creasedGeometry } from "./meshNormals";
-import type { MeshTransform } from "./types";
+import type { MeshTransform, Turn } from "./types";
 import { tr } from "./i18n";
 
 export interface PreviewData {
@@ -45,12 +45,28 @@ type Props = {
   note?: string;
   /** Object ids left out of the print, not drawn. */
   hidden?: string[];
-  /** Projects: degrees per object id, counter-clockwise from above, each about its own middle. */
-  rotations?: Record<string, number>;
+  /** Projects: how each object (id) is turned; tipped objects are put down where they stood. */
+  rotations?: Record<string, Turn>;
 };
 
 const FALLBACK = ["#d9dde0", "#3a6ea5", "#c0392b", "#2f7d5b", "#d9a441", "#7d4fa6", "#4d575e"];
 const GAP = 6; // mm between copies, roughly what the arranger leaves
+
+/** Tipped around X, then Y, then turned around Z, as the slicer does it. */
+function eulerOf(t: Turn) {
+  const r = THREE.MathUtils.degToRad;
+  return new THREE.Euler(r(t.x ?? 0), r(t.y ?? 0), r(t.z ?? 0), "ZYX");
+}
+
+/** Turn a group whose contents are centred on its origin, then put the middle of its footprint at (x, y) and its lowest point at z. */
+function placeTurned(g: THREE.Group, t: Turn, x: number, y: number, z: number) {
+  g.rotation.copy(eulerOf(t));
+  g.position.set(0, 0, 0);
+  g.updateMatrixWorld(true);
+  const box = new THREE.Box3().setFromObject(g, true);
+  const c = box.getCenter(new THREE.Vector3());
+  g.position.set(x - c.x, y - c.y, z - box.min.z);
+}
 
 function bytesOf(b64: string): ArrayBuffer {
   const bin = atob(b64);
@@ -279,13 +295,14 @@ export default function PlatePreview({ jobId, plate, printerId, source, colorFor
     }
     const s = (transform?.scale_percent ?? 100) / 100;
     const rot = (((transform?.rotate_z ?? 0) % 360) + 360) % 360;
+    const turn: Turn = { x: transform?.rotate_x ?? 0, y: transform?.rotate_y ?? 0, z: rot };
     const n = Math.max(1, transform?.copies ?? 1);
     const [x0, y0, z0, x1, y1, z1] = data.bounds;
-    const w0 = (x1 - x0) * s;
-    const d0 = (y1 - y0) * s;
-    const h = (z1 - z0) * s;
-    const swap = rot === 90 || rot === 270;
-    const [w, d] = swap ? [d0, w0] : [w0, d0];
+    const box = new THREE.Box3(new THREE.Vector3(x0, y0, z0), new THREE.Vector3(x1, y1, z1)).applyMatrix4(
+      new THREE.Matrix4().makeRotationFromEuler(eulerOf(turn)).multiply(new THREE.Matrix4().makeScale(s, s, s)),
+    );
+    const sz = box.getSize(new THREE.Vector3());
+    const [w, d, h] = [sz.x, sz.y, sz.z];
     const cols = Math.ceil(Math.sqrt(n));
     const rows = Math.ceil(n / cols);
     const ext: [number, number] = [cols * w + (cols - 1) * GAP, rows * d + (rows - 1) * GAP];
@@ -300,8 +317,8 @@ export default function PlatePreview({ jobId, plate, printerId, source, colorFor
       copies.push([cx - rowW / 2 + w / 2 + c * (w + GAP), cy + ext[1] / 2 - d / 2 - r * (d + GAP)]);
     }
     const fits = ext[0] <= data.bed.width && ext[1] <= data.bed.depth && h <= data.bed.height;
-    return { copies, size: [w, d, h], extent: ext, fits, s, rot };
-  }, [data, transform?.scale_percent, transform?.rotate_z, transform?.copies]);
+    return { copies, size: [w, d, h], extent: ext, fits, s, rot, turn };
+  }, [data, transform?.scale_percent, transform?.rotate_z, transform?.rotate_x, transform?.rotate_y, transform?.copies]);
 
   useEffect(() => {
     const t = three.current;
@@ -320,8 +337,8 @@ export default function PlatePreview({ jobId, plate, printerId, source, colorFor
       data.objects.forEach((o, i) => {
         if (hidden?.includes(o.object_id)) return;
         const mesh = new THREE.Mesh(geometries[i], material(o, i));
-        const deg = rotations?.[o.object_id] ?? 0;
-        if (!(deg % 360)) {
+        const turn = rotations?.[o.object_id];
+        if (!turn || !((turn.x ?? 0) % 360 || (turn.y ?? 0) % 360 || (turn.z ?? 0) % 360)) {
           t.models.add(mesh);
           return;
         }
@@ -334,21 +351,23 @@ export default function PlatePreview({ jobId, plate, printerId, source, colorFor
         boxes.get(key)!.union(geometries[i].boundingBox!);
         groups.get(key)!.add(mesh);
       });
+      // Like the slicer: the footprint's middle stays put and the lowest point keeps its height.
       for (const [key, g] of groups) {
-        const c = boxes.get(key)!.getCenter(new THREE.Vector3());
-        g.children.forEach((m) => m.position.set(-c.x, -c.y, 0));
-        g.position.set(c.x, c.y, 0);
-        g.rotation.z = THREE.MathUtils.degToRad(rotations![key.split("/")[0]]);
+        const before = boxes.get(key)!;
+        const c = before.getCenter(new THREE.Vector3());
+        g.children.forEach((m) => m.position.set(-c.x, -c.y, -c.z));
+        placeTurned(g, rotations![key.split("/")[0]], c.x, c.y, before.min.z);
         t.models.add(g);
       }
     } else {
       const mats = data.objects.map((o, i) => material(o, i));
       for (const [x, y] of layout.copies) {
         const g = new THREE.Group();
-        data.objects.forEach((_, i) => g.add(new THREE.Mesh(geometries[i], mats[i])));
-        g.scale.setScalar(layout.s);
-        g.rotation.z = THREE.MathUtils.degToRad(layout.rot);
-        g.position.set(x, y, 0);
+        const inner = new THREE.Group();
+        data.objects.forEach((_, i) => inner.add(new THREE.Mesh(geometries[i], mats[i])));
+        inner.scale.setScalar(layout.s);
+        g.add(inner);
+        placeTurned(g, layout.turn ?? {}, x, y, 0);
         t.models.add(g);
       }
     }

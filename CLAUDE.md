@@ -275,12 +275,17 @@ screenshots).
   model_settings.config (`threemf::keep_plate_objects`). Removing the `<item>` from the
   3dmodel build makes OrcaSlicer fail to load the file (-6). Copies + arrange keep the
   removed objects out.
-- Turning objects of a project (`SliceOptions::rotations`, object id → degrees CCW from above, `jobs::chosen_rotations`;
-  `ObjectRotate` in PrintView.tsx, PlatePreview's `rotations`): `threemf::rotate_objects` multiplies the build `<item>`'s
-  transform by Rz (L·R, translation kept), so each item turns about its own origin. Bambu Studio/Orca keep an object's mesh
-  centred on its origin (checked on a MakerWorld file: −75…75), and the preview turns about the box middle. OrcaSlicer 2.4.2
-  keeps the turned transforms in its output (checked 2026-12-15, 90° and 45°). A pre-sliced file is sliced again. Bare meshes
-  use `rotate_z` instead. Nothing checks that a turned object still fits or misses its neighbours: Orca's -102 says so.
+- Turning objects (`SliceOptions::rotations`: object id → `Turn {x, y, z}` degrees, a bare number = z; `jobs::chosen_rotations`;
+  `ObjectRotate`/`AngleStepper` in PrintView.tsx, PlatePreview's `rotations` + `placeTurned`): `threemf::rotate_objects`
+  sets the build `<item>`'s matrix to L·Rx·Ry·Rz (tipped around X, then Y, then turned around Z, CCW looking down each axis;
+  three.js Euler order "ZYX") and moves it so the footprint's middle stays put and the lowest point keeps its height, from
+  the object's points (`preview::object_points`, printing parts only). OrcaSlicer 2.4.2 keeps those transforms (checked
+  2026-12-15: 90°/45° turns, a 180° flip at the same height). **Orca's `--rotate`, `--rotate-x` and `--rotate-y` segfault**
+  (bare STL, exported project, before or with `--export-3mf`; checked 2026-12-15), so a turned mesh
+  (`MeshTransform::rotate_x/_y/_z`) is exported to a project first (`mesh-turned/`, with scale and orient), `threemf::rotate_all`
+  turns it, then it's sliced with `--orient 0 --arrange 1` (+ `--repetitions`). A pre-sliced file is sliced again. Nothing
+  checks overlaps or height before slicing: Orca's -102 or "Object conflicts … print-by-object" (a tipped object taller than
+  the gantry clearance) says so.
 - Following prints: `jobs::watch_prints` (every 5 s) matches the printer's
   `subtask_name` to `PrintStart::task_name()`; FINISH → finished, FAILED with
   0x0300400C → cancelled, other FAILED → failed, another task running → unknown.

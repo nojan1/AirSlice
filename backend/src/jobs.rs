@@ -839,24 +839,21 @@ pub fn chosen_objects(inspection: &Inspection, opts: &SliceOptions) -> anyhow::R
 }
 
 /// The objects to turn (3MF id, degrees in 0..360), only those on the file's
-/// plates and only real turns. Meshes turn with `rotate_z` instead.
-pub fn chosen_rotations(inspection: &Inspection, opts: &SliceOptions) -> anyhow::Result<Vec<(String, f64)>> {
+/// plates and only real turns. Meshes turn with `rotate_*` instead.
+pub fn chosen_rotations(inspection: &Inspection, opts: &SliceOptions) -> anyhow::Result<Vec<(String, crate::models::Turn)>> {
     let mut out = Vec::new();
-    for (id, deg) in &opts.rotations {
-        if !deg.is_finite() {
+    for (id, turn) in &opts.rotations {
+        if !turn.is_finite() {
             bail!("rotation must be a number of degrees");
         }
-        let deg = deg.rem_euclid(360.0);
-        if deg.abs() < 0.001 || (360.0 - deg).abs() < 0.001 {
-            continue;
-        }
+        let Some(turn) = turn.normalized() else { continue };
         if inspection.kind == "mesh" {
-            bail!("turn a mesh with rotate_z, not per object");
+            bail!("turn a mesh with rotate_x/rotate_y/rotate_z, not per object");
         }
         if !inspection.plates.iter().any(|p| p.objects.iter().any(|o| &o.id == id)) {
             bail!("object {id} is not in this file");
         }
-        out.push((id.clone(), deg));
+        out.push((id.clone(), turn));
     }
     Ok(out)
 }
@@ -1052,7 +1049,7 @@ pub async fn slice(state: &Shared, id: &str, opts: SliceOptions) -> anyhow::Resu
     };
     let objects_note = match rotations.len() {
         0 => objects_note,
-        1 => format!("{objects_note}, one object turned {:.0}°", rotations[0].1),
+        1 => format!("{objects_note}, one object turned"),
         n => format!("{objects_note}, {n} objects turned"),
     };
     let tf_note = match &plan {
@@ -1282,7 +1279,7 @@ async fn run_slice(
     filaments: &[SliceFilament],
     bed_type: Option<&str>,
     keep: Option<Vec<String>>,
-    rotations: &[(String, f64)],
+    rotations: &[(String, crate::models::Turn)],
     expected_objects: u32,
     tweaks: crate::models::SliceTweaks,
     extras: &[SliceExtra],
@@ -1367,6 +1364,8 @@ async fn run_slice(
                     orient: mesh && transform.orient(),
                     scale: transform.scale_factor(),
                     rotate_z: transform.rotation(),
+                    rotate_x: transform.tilt_x(),
+                    rotate_y: transform.tilt_y(),
                     copies,
                     extras,
                     merge,
