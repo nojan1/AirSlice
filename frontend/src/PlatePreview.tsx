@@ -45,6 +45,8 @@ type Props = {
   note?: string;
   /** Object ids left out of the print, not drawn. */
   hidden?: string[];
+  /** Projects: degrees per object id, counter-clockwise from above, each about its own middle. */
+  rotations?: Record<string, number>;
 };
 
 const FALLBACK = ["#d9dde0", "#3a6ea5", "#c0392b", "#2f7d5b", "#d9a441", "#7d4fa6", "#4d575e"];
@@ -100,7 +102,7 @@ function plateTexture(width: number, depth: number): THREE.CanvasTexture {
   return t;
 }
 
-export default function PlatePreview({ jobId, plate, printerId, source, colorFor, transform, note, hidden }: Props) {
+export default function PlatePreview({ jobId, plate, printerId, source, colorFor, transform, note, hidden, rotations }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const [data, setData] = useState<PreviewData | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -312,9 +314,33 @@ export default function PlatePreview({ jobId, plate, printerId, source, colorFor
         metalness: 0.02,
       });
     if (data.kind === "layout") {
+      // A turned object (all its filament parts) turns about the middle of its box.
+      const groups = new Map<string, THREE.Group>();
+      const boxes = new Map<string, THREE.Box3>();
       data.objects.forEach((o, i) => {
-        if (!hidden?.includes(o.object_id)) t.models.add(new THREE.Mesh(geometries[i], material(o, i)));
+        if (hidden?.includes(o.object_id)) return;
+        const mesh = new THREE.Mesh(geometries[i], material(o, i));
+        const deg = rotations?.[o.object_id] ?? 0;
+        if (!(deg % 360)) {
+          t.models.add(mesh);
+          return;
+        }
+        const key = `${o.object_id}/${o.instance}`;
+        if (!groups.has(key)) {
+          groups.set(key, new THREE.Group());
+          boxes.set(key, new THREE.Box3());
+        }
+        geometries[i].computeBoundingBox();
+        boxes.get(key)!.union(geometries[i].boundingBox!);
+        groups.get(key)!.add(mesh);
       });
+      for (const [key, g] of groups) {
+        const c = boxes.get(key)!.getCenter(new THREE.Vector3());
+        g.children.forEach((m) => m.position.set(-c.x, -c.y, 0));
+        g.position.set(c.x, c.y, 0);
+        g.rotation.z = THREE.MathUtils.degToRad(rotations![key.split("/")[0]]);
+        t.models.add(g);
+      }
     } else {
       const mats = data.objects.map((o, i) => material(o, i));
       for (const [x, y] of layout.copies) {
@@ -327,7 +353,7 @@ export default function PlatePreview({ jobId, plate, printerId, source, colorFor
       }
     }
     t.fit();
-  }, [data, layout, geometries, colorFor, hidden?.join()]);
+  }, [data, layout, geometries, colorFor, hidden?.join(), JSON.stringify(rotations ?? {})]);
 
   // ---------------------------------------------------------------- UI
   const size = layout?.size;

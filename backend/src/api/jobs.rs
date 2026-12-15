@@ -864,6 +864,7 @@ pub async fn quick_print(State(state): State<Shared>, Json(body): Json<QuickPrin
         tray_ids: body.tray_ids,
         bed_type: body.bed_type,
         objects: body.objects,
+        rotations: Default::default(),
         tweaks,
         extras: vec![],
         also_plates: vec![],

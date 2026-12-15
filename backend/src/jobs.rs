@@ -838,12 +838,36 @@ pub fn chosen_objects(inspection: &Inspection, opts: &SliceOptions) -> anyhow::R
     Ok((keep.len() < on_plate.len()).then_some(keep))
 }
 
+/// The objects to turn (3MF id, degrees in 0..360), only those on the file's
+/// plates and only real turns. Meshes turn with `rotate_z` instead.
+pub fn chosen_rotations(inspection: &Inspection, opts: &SliceOptions) -> anyhow::Result<Vec<(String, f64)>> {
+    let mut out = Vec::new();
+    for (id, deg) in &opts.rotations {
+        if !deg.is_finite() {
+            bail!("rotation must be a number of degrees");
+        }
+        let deg = deg.rem_euclid(360.0);
+        if deg.abs() < 0.001 || (360.0 - deg).abs() < 0.001 {
+            continue;
+        }
+        if inspection.kind == "mesh" {
+            bail!("turn a mesh with rotate_z, not per object");
+        }
+        if !inspection.plates.iter().any(|p| p.objects.iter().any(|o| &o.id == id)) {
+            bail!("object {id} is not in this file");
+        }
+        out.push((id.clone(), deg));
+    }
+    Ok(out)
+}
+
 pub fn plan(inspection: &Inspection, printer: &Printer, opts: &SliceOptions) -> Plan {
     let copies = opts.transform.copies();
     if inspection.kind == "sliced" {
         // Copies, leaving objects out or adding models means slicing the file again.
         let partial = chosen_objects(inspection, opts).ok().flatten().is_some();
-        return if copies > 1 || partial || !opts.extras.is_empty() || !opts.also_plates.is_empty() { Plan::Project { copies } } else { Plan::Presliced };
+        let turned = chosen_rotations(inspection, opts).map(|r| !r.is_empty()).unwrap_or(false);
+        return if copies > 1 || partial || turned || !opts.extras.is_empty() || !opts.also_plates.is_empty() { Plan::Project { copies } } else { Plan::Presliced };
     }
     let process = opts.process_profile.clone().or_else(|| printer.process_profile.clone());
     if inspection.kind == "mesh" {
@@ -971,6 +995,7 @@ pub async fn slice(state: &Shared, id: &str, opts: SliceOptions) -> anyhow::Resu
         None => None,
     };
     let keep = chosen_objects(&inspection, &SliceOptions { plate: Some(plate), ..opts.clone() })?;
+    let rotations = chosen_rotations(&inspection, &opts)?;
     let chosen = chosen_extras(&job, &opts)?;
     // The other plates to print with this one; the plate itself doesn't count twice.
     let also_plates: Vec<u32> = inspection.plates.iter().map(|p| p.index).filter(|i| *i != plate && opts.also_plates.contains(i)).collect();
@@ -1024,6 +1049,11 @@ pub async fn slice(state: &Shared, id: &str, opts: SliceOptions) -> anyhow::Resu
     let objects_note = match (&keep, inspection.plates.iter().find(|p| p.index == plate)) {
         (Some(k), Some(p)) => format!(" ({} of {} objects)", k.len(), p.objects.len()),
         _ => String::new(),
+    };
+    let objects_note = match rotations.len() {
+        0 => objects_note,
+        1 => format!("{objects_note}, one object turned {:.0}°", rotations[0].1),
+        n => format!("{objects_note}, {n} objects turned"),
     };
     let tf_note = match &plan {
         Plan::Printer { transform, .. } if !transform.describe().is_empty() => format!(" ({})", transform.describe()),
@@ -1115,7 +1145,7 @@ pub async fn slice(state: &Shared, id: &str, opts: SliceOptions) -> anyhow::Resu
     let id = id.to_string();
     let asked = SliceOptions { printer_id: Some(printer.id.clone()), plate: Some(plate), ..opts };
     tokio::spawn(async move {
-        if let Err(e) = run_slice(&st, &id, &input, &printer, plate, plan, &filaments, bed_type.as_deref(), keep, expected_objects, tweaks, &slice_extras, &merge, &also_plates).await {
+        if let Err(e) = run_slice(&st, &id, &input, &printer, plate, plan, &filaments, bed_type.as_deref(), keep, &rotations, expected_objects, tweaks, &slice_extras, &merge, &also_plates).await {
             fail(&st, &id, &e).await;
             let _ = update_job(&st, &id, |j| j.auto_queue = false).await;
             // A queued print that kept its place while slicing leaves the queue.
@@ -1252,6 +1282,7 @@ async fn run_slice(
     filaments: &[SliceFilament],
     bed_type: Option<&str>,
     keep: Option<Vec<String>>,
+    rotations: &[(String, f64)],
     expected_objects: u32,
     tweaks: crate::models::SliceTweaks,
     extras: &[SliceExtra],
@@ -1271,6 +1302,16 @@ async fn run_slice(
             &edited
         }
         _ => input,
+    };
+    // Turned objects: change their build items' transforms.
+    let turned;
+    let input = if rotations.is_empty() || matches!(plan, Plan::Presliced) {
+        input
+    } else {
+        let (src, dest, rot) = (input.clone(), dir.join("input-turned.3mf"), rotations.to_vec());
+        turned = dest.clone();
+        tokio::task::spawn_blocking(move || threemf::rotate_objects(&src, &dest, &rot)).await??;
+        &turned
     };
     let mut warnings = Vec::new();
     let (output, settings) = match &plan {
@@ -2515,6 +2556,7 @@ pub async fn queue_next_plate(state: &Shared, id: &str) -> anyhow::Result<Job> {
         tray_id: None,
         tray_ids,
         objects: None,
+        rotations: Default::default(),
         bed_type: sliced.bed_type.clone(),
         tweaks: sliced.tweaks.clone(),
         extras: vec![],

@@ -461,6 +461,54 @@ pub fn keep_plate_objects(src: &Path, dest: &Path, plate: u32, keep: &[String]) 
     })
 }
 
+/// Copies the project with the build items of `turns` (object id, degrees)
+/// rotated around the vertical axis, counter-clockwise seen from above. Each
+/// item turns about its own position: Bambu Studio and OrcaSlicer keep an
+/// object's mesh centred on its origin, so that is the object's middle.
+pub fn rotate_objects(src: &Path, dest: &Path, turns: &[(String, f64)]) -> anyhow::Result<()> {
+    let item = regex::Regex::new(r#"<item\b[^>]*>"#)?;
+    let object_id = regex::Regex::new(r#"\bobjectid="([^"]*)""#)?;
+    let transform = regex::Regex::new(r#"\btransform="([^"]*)""#)?;
+    rewrite(src, dest, &["3D/3dmodel.model"], |_, text| {
+        let edited = item.replace_all(&text, |m: &regex::Captures| {
+            let tag = &m[0];
+            let Some(deg) = object_id.captures(tag).and_then(|c| turns.iter().find(|(id, _)| *id == c[1]).map(|(_, d)| *d)) else {
+                return tag.to_string();
+            };
+            let current = transform.captures(tag).map(|c| c[1].to_string());
+            let turned = turn_transform(current.as_deref().unwrap_or("1 0 0 0 1 0 0 0 1 0 0 0"), deg);
+            match current {
+                Some(_) => transform.replace(tag, format!(r#"transform="{turned}""#).as_str()).into_owned(),
+                None => tag.replacen("<item", &format!(r#"<item transform="{turned}""#), 1),
+            }
+        });
+        Ok(edited.into_owned().into_bytes())
+    })
+}
+
+/// A 3MF transform ("m00 m01 m02 m10 … m32", points as rows: p·M + t) turned
+/// by `deg` about its own translation.
+fn turn_transform(raw: &str, deg: f64) -> String {
+    let mut m: Vec<f64> = raw.split_whitespace().filter_map(|v| v.parse().ok()).collect();
+    if m.len() != 12 {
+        m = vec![1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0];
+    }
+    let (s, c) = deg.to_radians().sin_cos();
+    for row in 0..3 {
+        let (x, y) = (m[row * 3], m[row * 3 + 1]);
+        m[row * 3] = x * c - y * s;
+        m[row * 3 + 1] = x * s + y * c;
+    }
+    m.iter()
+        .map(|v| {
+            let v = if v.abs() < 1e-12 { 0.0 } else { *v };
+            let t = format!("{v:.9}");
+            t.trim_end_matches('0').trim_end_matches('.').to_string()
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 /// How many filaments a project has.
 pub fn filament_count(path: &Path) -> Option<usize> {
     let mut zip = open(path).ok()?;
@@ -844,6 +892,28 @@ pub mod tests {
         // Painting can use any filament, so it stays unknown.
         let out = with_plates(PLATES, br#"<triangle v1="0" paint_color="8"/>"#, project);
         assert_eq!(out.plates[0].filaments, None);
+    }
+
+    #[test]
+    fn turns_objects_about_their_own_position() {
+        let dir = std::env::temp_dir().join(format!("as-3mf-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (src, dest) = (dir.join("a.3mf"), dir.join("b.3mf"));
+        let model = r#"<model><build>
+  <item objectid="2" p:UUID="x" transform="1 0 0 0 1 0 0 0 1 100 50 10" printable="1"/>
+  <item objectid="3" transform="1 0 0 0 1 0 0 0 1 20 20 0"/>
+  <item objectid="4"/>
+</build></model>"#;
+        make_3mf(&src, &[("3D/3dmodel.model", model.as_bytes())]);
+        rotate_objects(&src, &dest, &[("2".into(), 90.0), ("4".into(), 180.0)]).unwrap();
+        let out = entry(&dest, "3D/3dmodel.model");
+        // x → y, y → −x; the position stays.
+        assert!(out.contains(r#"<item objectid="2" p:UUID="x" transform="0 1 0 -1 0 0 0 0 1 100 50 10" printable="1"/>"#), "{out}");
+        assert!(out.contains(r#"transform="1 0 0 0 1 0 0 0 1 20 20 0""#));
+        assert!(out.contains(r#"<item transform="-1 0 0 0 -1 0 0 0 1 0 0 0" objectid="4"/>"#), "{out}");
+        // Turns add up with what's there.
+        assert_eq!(turn_transform("0 1 0 -1 0 0 0 0 1 5 6 7", 90.0), "-1 0 0 0 -1 0 0 0 1 5 6 7");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

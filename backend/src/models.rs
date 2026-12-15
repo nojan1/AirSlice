@@ -1,7 +1,7 @@
 //! Persisted data types.
 
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
+use std::{collections::BTreeMap, path::PathBuf};
 
 pub fn now() -> i64 {
     std::time::SystemTime::now()
@@ -823,6 +823,10 @@ pub struct SliceOptions {
     /// Objects (3MF ids) to print from the plate; all when omitted.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub objects: Option<Vec<String>>,
+    /// Projects: degrees to turn objects (3MF ids) around the vertical axis,
+    /// counter-clockwise seen from above, each about its own centre.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub rotations: BTreeMap<String, f64>,
     /// Build plate to slice for; the printer's default plate when omitted.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bed_type: Option<String>,

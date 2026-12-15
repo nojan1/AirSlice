@@ -854,7 +854,12 @@ function SliceOptions({ job, printers, onChange }: { job: Job; printers: Printer
   // Objects of the chosen plate left out of the print.
   const [excluded, setExcluded] = useState<string[]>([]);
   useEffect(() => setExcluded([]), [plate]);
+  // Projects: degrees each object (3MF id) is turned, counter-clockwise from above.
+  const [rotations, setRotations] = useState<Record<string, number>>({});
+  useEffect(() => setRotations({}), [plate]);
   const plateObjects = insp.plates.find((p) => p.index === plate)?.objects ?? [];
+  const turned = Object.fromEntries(Object.entries(rotations).filter(([id, r]) => r % 360 !== 0 && plateObjects.some((o) => o.id === id) && !excluded.includes(id)));
+  const anyTurned = Object.keys(turned).length > 0;
   const objectLabels = labelObjects(plateObjects);
   const [trayProfiles, setTrayProfiles] = useState<TrayFilament[]>([]);
   const [busy, setBusy] = useState(false);
@@ -942,7 +947,7 @@ function SliceOptions({ job, printers, onChange }: { job: Job; printers: Printer
   const extraPick = (id: string): ExtraPick => extraPicks[id] ?? { copies: 1, tray: trayIds?.find((t, i) => t >= 0 && onPlate(i)) ?? loaded[0]?.id ?? -1 };
   const pickExtra = (id: string, pick: Partial<ExtraPick>) => setExtraPicks((p) => ({ ...p, [id]: { ...extraPick(id), ...pick } }));
   const combining = extras.length > 0 || alsoPlates.length > 0;
-  const reslice = insp.kind === "sliced" && (copies > 1 || excluded.length > 0 || combining);
+  const reslice = insp.kind === "sliced" && (copies > 1 || excluded.length > 0 || anyTurned || combining);
   const effective = insp.kind === "sliced" ? (reslice ? "project" : "presliced") : mesh ? "printer" : mode === "auto" ? (sameModel ? "project" : "printer") : mode;
   const anyTray = (trayIds ?? []).some((t) => t >= 0);
 
@@ -951,6 +956,7 @@ function SliceOptions({ job, printers, onChange }: { job: Job; printers: Printer
 
   const sliceBody = (index: number = plate) => ({
     objects: index === plate && excluded.length ? plateObjects.filter((o) => !excluded.includes(o.id)).map((o) => o.id) : undefined,
+    rotations: index === plate && !mesh && anyTurned ? turned : undefined,
     bed_type: bedType || undefined,
     filament_profile: mesh && filament ? filament : undefined,
     tray_id: mesh && chosenTray ? chosenTray.id : undefined,
@@ -1125,6 +1131,7 @@ function SliceOptions({ job, printers, onChange }: { job: Job; printers: Printer
         transform={mesh ? transform : undefined}
         colorFor={mesh ? meshColorFor : projectColorFor}
         hidden={excluded}
+        rotations={mesh ? undefined : turned}
         note={
           mesh
             ? tr("The slicer decides the final placement and may turn the model to lie flat.")
@@ -1231,6 +1238,13 @@ function SliceOptions({ job, printers, onChange }: { job: Job; printers: Printer
       ) : (
         <div className="panel transform">
           <CopiesStepper value={copies} onChange={setCopies} />
+          {plateObjects.length > 0 && (
+            <ObjectRotate
+              objects={plateObjects.map((o, i) => ({ id: o.id, label: objectLabels[i] })).filter((o) => !excluded.includes(o.id))}
+              value={rotations}
+              onChange={setRotations}
+            />
+          )}
         </div>
       )}
 
@@ -2035,6 +2049,59 @@ function CopiesStepper({ value, onChange }: { value: number; onChange: (n: numbe
         </button>
       </div>
     </div>
+  );
+}
+
+/** Turn objects of a project on the plate, 15° at a time or by any number. */
+function ObjectRotate({ objects, value, onChange }: { objects: { id: string; label: string }[]; value: Record<string, number>; onChange: (r: Record<string, number>) => void }) {
+  const [picked, setPicked] = useState("");
+  const id = objects.some((o) => o.id === picked) ? picked : objects[0]?.id;
+  if (!id) return null;
+  const deg = ((Math.round(value[id] ?? 0) % 360) + 360) % 360;
+  const set = (d: number) => onChange({ ...value, [id]: ((Math.round(d) % 360) + 360) % 360 });
+  return (
+    <>
+      {objects.length > 1 && (
+        <div className="tf-row">
+          <span className="tf-label">{tr("Object")}</span>
+          <select className="input" value={id} onChange={(e) => setPicked(e.target.value)} aria-label={tr("Object to rotate")}>
+            {objects.map((o) => (
+              <option key={o.id} value={o.id}>
+                {o.label}
+                {value[o.id] && value[o.id] % 360 ? ` (${(((value[o.id] % 360) + 360) % 360).toFixed(0)}°)` : ""}
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
+      <div className="tf-row">
+        <span className="tf-label">{tr("Rotate")}</span>
+        <div className="row" style={{ gap: 6 }}>
+          <button type="button" className="btn small" aria-label={tr("Turn left 15°")} onClick={() => set(deg + 15)}>
+            ⟲
+          </button>
+          <label className="tf-num">
+            <input
+              className="input num"
+              type="number"
+              inputMode="numeric"
+              min={0}
+              max={359}
+              value={deg}
+              onChange={(e) => set(Number(e.target.value) || 0)}
+              aria-label={tr("Rotation in degrees")}
+            />
+            <span>°</span>
+          </label>
+          <button type="button" className="btn small" aria-label={tr("Turn right 15°")} onClick={() => set(deg - 15)}>
+            ⟳
+          </button>
+          <button type="button" className="btn small" onClick={() => set(deg - 90)}>
+            {tr("90°")}
+          </button>
+        </div>
+      </div>
+    </>
   );
 }
 
