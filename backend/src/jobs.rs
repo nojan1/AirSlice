@@ -256,7 +256,58 @@ pub async fn recover(state: &Shared) -> anyhow::Result<()> {
     for id in waiting {
         tokio::spawn(wait_and_send(state.clone(), id));
     }
+    tokio::spawn(upgrade_plain_jobs(state.clone()));
     Ok(())
+}
+
+/// Plain 3MFs uploaded before overlapping parts were joined at upload: join
+/// them now and list their objects, so moving and arranging know them.
+async fn upgrade_plain_jobs(state: Shared) {
+    let jobs: Vec<(String, std::path::PathBuf)> = state
+        .store
+        .read(|d| {
+            d.jobs
+                .iter()
+                .filter(|j| !j.files_removed && !j.state.in_use())
+                .filter(|j| j.inspection.as_ref().is_some_and(|i| i.kind == "project" && i.plates.len() == 1 && i.plates[0].objects.is_empty()))
+                .filter_map(|j| j.input_file.as_ref().filter(|f| f.to_lowercase().ends_with(".3mf")).map(|f| (j.id.clone(), job_dir(&state, &j.id).join(f))))
+                .collect()
+        })
+        .await;
+    for (id, path) in jobs {
+        let dir = job_dir(&state, &id);
+        let looked = tokio::task::spawn_blocking(move || -> anyhow::Result<(usize, Inspection)> {
+            let joined = threemf::join_touching(&path)?;
+            Ok((joined, threemf::inspect(&path)?))
+        })
+        .await;
+        let (joined, inspection) = match looked {
+            Ok(Ok(r)) => r,
+            Ok(Err(e)) => {
+                tracing::warn!(job = %id, "looking at a plain 3MF again failed: {e:#}");
+                continue;
+            }
+            Err(_) => continue,
+        };
+        if inspection.plates.first().is_none_or(|p| p.objects.is_empty()) {
+            continue;
+        }
+        // The input changed under the same name: drop its cached previews.
+        if let Ok(mut rd) = tokio::fs::read_dir(&dir).await {
+            while let Ok(Some(e)) = rd.next_entry().await {
+                if e.file_name().to_string_lossy().contains("-input-") {
+                    let _ = tokio::fs::remove_file(e.path()).await;
+                }
+            }
+        }
+        let _ = update_job(&state, &id, |j| {
+            if joined > 0 {
+                j.push_log(format!("Joined {joined} overlapping parts into one object"));
+            }
+            j.inspection = Some(inspection);
+        })
+        .await;
+    }
 }
 
 /// Jobs that should have an input file on disk but don't.

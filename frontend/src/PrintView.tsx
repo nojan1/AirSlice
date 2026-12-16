@@ -1134,7 +1134,8 @@ function SliceOptions({ job, printers, onChange }: { job: Job; printers: Printer
         colorFor={mesh ? meshColorFor : projectColorFor}
         hidden={excluded}
         rotations={mesh ? undefined : turned}
-        onLayFace={(id, t) => {
+        // A project's turns and moves are by object, so only when its objects are known.
+        onLayFace={!mesh && !plateObjects.length ? undefined : (id, t) => {
           if (mesh) setTransform((v) => ({ ...v, rotate_x: t.x, rotate_y: t.y, rotate_z: t.z, auto_orient: false }));
           else if (id) {
             setRotations((r) => ({ ...r, [id]: { ...r[id], ...t } }));
@@ -1143,7 +1144,7 @@ function SliceOptions({ job, printers, onChange }: { job: Job; printers: Printer
         }}
         // Copies and added models are laid out by the slicer, so moves wouldn't hold.
         onMove={
-          (mesh ? (transform.copies ?? 1) > 1 : copies > 1 || combining)
+          (mesh ? (transform.copies ?? 1) > 1 : copies > 1 || combining || !plateObjects.length)
             ? undefined
             : (moves) => {
                 if (mesh) {
