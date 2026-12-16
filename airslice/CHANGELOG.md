@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.4.12
+
+- Turn and tip models on the plate: every object of a 3MF project (and a single STL, OBJ or STEP) can be rotated flat on the plate and tipped forward or sideways, in 15° steps or by any angle. A tipped object is put down flat where it stood.
+- Lay on face: tap "Lay on face" in the 3D preview, then the face that should lie on the plate, and the model turns so that face is down, at any angle.
+- Rotating an STL, OBJ or STEP file works now: OrcaSlicer crashed on it before. The slice keeps the turn exactly as previewed (OrcaSlicer's import and arrange used to turn it on their own).
+- Supports in 3D: after slicing, "Supports" in the preview shows every support from the G-code in green around a see-through model.
+- Fixed: plate 2 of a project could take another plate's colour when two colours shared one tray.
+- Queue plate N stays on the file and slices in the background, so plate after plate can be queued; queued plates are marked and failed slices shown.
+- Colours no loaded tray holds are left unpicked (⚠) before slicing, instead of quietly going to the nearest tray.
+
 ## 0.4.11
 
 - Fixed: a colour that isn't loaded was matched to any tray with the same material, so a yellow part could come out white, and "slice all" copied that choice to every plate. A tray far from the model's colour no longer counts as a match: the print says which colour is missing, asks before starting, and other plates only get trays holding their colour.
