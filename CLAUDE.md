@@ -303,6 +303,8 @@ screenshots).
   `run_slice` centres the layout on the printer's bed (`centre_layout`, before leaving objects out or turning) and slices with
   `fixed` (`--orient 0 --arrange 0`) when there are no copies/extras/other plates; the preview always centres a plain layout
   (`Bed::centre`). Leaving out an object of a plain file removes its `<item>` (no plates to edit).
+  Jobs from before (no objects listed) are joined and inspected again at start (`recover` → `upgrade_plain_jobs`, which also
+  drops their `-input-` preview caches); the page offers no Move/Lay on face for a project whose objects it doesn't know.
 - Lay on face (PlatePreview `onLayFace`, button in the preview): a tap (< 6 px movement) raycasts `t.models`; meshes carry
   `userData.objectId` (null for a bare mesh), turned groups `userData.turned`. The face normal in world space is aligned to −Z
   (`setFromUnitVectors`) and premultiplied onto the group's quaternion, then read back as Euler "ZYX" → `Turn` / `rotate_x/_y/_z`
