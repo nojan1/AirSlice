@@ -1,10 +1,11 @@
 # Changelog
 
-## Unreleased
+## 0.4.13
 
 - Move objects on the plate: tap "Move" in the 3D preview and drag an object (or a single STL) where you want it. "Arrange" lays all objects out in rows in the middle of the plate ("Centre" for a single model). The slice keeps the placement. A warning shows when something sticks out past the plate.
 - 3MF files from CAD programs (no Bambu/Orca project data) are placed in the middle of the plate as shown in the preview. Parts that overlap, like a donut with its icing and sprinkles, are joined into one object instead of being laid out side by side.
 - Coloured parts in CAD 3MF files (like the donut's dough, icing and sprinkles) show in their colours and print in them: each colour becomes a filament to match to an AMS tray.
+- The 3D preview's buttons sit under the preview instead of on top of it, and its help texts can be closed (×); a closed one stays closed.
 - The tab bar stays at the bottom of the screen on iPhone after scrolling down and up again.
 
 ## 0.4.12
