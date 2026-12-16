@@ -47,6 +47,8 @@ type Props = {
   hidden?: string[];
   /** Projects: how each object (id) is turned; tipped objects are put down where they stood. */
   rotations?: Record<string, Turn>;
+  /** Offers "Lay on face": the tapped face goes down. Gets the object id (null for a bare mesh) and its new turn. */
+  onLayFace?: (objectId: string | null, turn: Turn) => void;
 };
 
 const FALLBACK = ["#d9dde0", "#3a6ea5", "#c0392b", "#2f7d5b", "#d9a441", "#7d4fa6", "#4d575e"];
@@ -118,7 +120,8 @@ function plateTexture(width: number, depth: number): THREE.CanvasTexture {
   return t;
 }
 
-export default function PlatePreview({ jobId, plate, printerId, source, colorFor, transform, note, hidden, rotations }: Props) {
+export default function PlatePreview({ jobId, plate, printerId, source, colorFor, transform, note, hidden, rotations, onLayFace }: Props) {
+  const [picking, setPicking] = useState(false);
   const host = useRef<HTMLDivElement>(null);
   const [data, setData] = useState<PreviewData | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -337,6 +340,7 @@ export default function PlatePreview({ jobId, plate, printerId, source, colorFor
       data.objects.forEach((o, i) => {
         if (hidden?.includes(o.object_id)) return;
         const mesh = new THREE.Mesh(geometries[i], material(o, i));
+        mesh.userData.objectId = o.object_id;
         const turn = rotations?.[o.object_id];
         if (!turn || !((turn.x ?? 0) % 360 || (turn.y ?? 0) % 360 || (turn.z ?? 0) % 360)) {
           t.models.add(mesh);
@@ -357,6 +361,7 @@ export default function PlatePreview({ jobId, plate, printerId, source, colorFor
         const c = before.getCenter(new THREE.Vector3());
         g.children.forEach((m) => m.position.set(-c.x, -c.y, -c.z));
         placeTurned(g, rotations![key.split("/")[0]], c.x, c.y, before.min.z);
+        g.userData.turned = true;
         t.models.add(g);
       }
     } else {
@@ -368,11 +373,52 @@ export default function PlatePreview({ jobId, plate, printerId, source, colorFor
         inner.scale.setScalar(layout.s);
         g.add(inner);
         placeTurned(g, layout.turn ?? {}, x, y, 0);
+        g.userData.turned = true;
+        g.children[0].children.forEach((m) => (m.userData.objectId = null));
         t.models.add(g);
       }
     }
     t.fit();
   }, [data, layout, geometries, colorFor, hidden?.join(), JSON.stringify(rotations ?? {})]);
+
+  // ---------------------------------------------------------------- lay on face
+  // A tap (not a drag) on a model while picking: turn it so that face points down.
+  useEffect(() => {
+    const t = three.current;
+    if (!t || !picking || !onLayFace) return;
+    const el = t.renderer.domElement;
+    let start: [number, number] | null = null;
+    const down = (e: PointerEvent) => (start = [e.clientX, e.clientY]);
+    const up = (e: PointerEvent) => {
+      if (!start || Math.hypot(e.clientX - start[0], e.clientY - start[1]) > 6) return;
+      const r = el.getBoundingClientRect();
+      const ray = new THREE.Raycaster();
+      ray.setFromCamera(new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1), t.camera);
+      const hit = ray.intersectObject(t.models, true).find((h) => h.face && "objectId" in h.object.userData);
+      if (!hit?.face) return;
+      t.models.updateMatrixWorld(true);
+      const normal = hit.face.normal.clone().transformDirection(hit.object.matrixWorld);
+      let holder: THREE.Object3D | null = hit.object;
+      while (holder && !holder.userData.turned) holder = holder.parent;
+      const current = holder ? holder.quaternion.clone() : new THREE.Quaternion();
+      const turned = new THREE.Quaternion().setFromUnitVectors(normal, new THREE.Vector3(0, 0, -1)).multiply(current);
+      const e3 = new THREE.Euler().setFromQuaternion(turned, "ZYX");
+      const deg = (v: number) => {
+        const d = Math.round(THREE.MathUtils.radToDeg(v) * 100) / 100;
+        return ((d % 360) + 360) % 360;
+      };
+      setPicking(false);
+      onLayFace(hit.object.userData.objectId as string | null, { x: deg(e3.x), y: deg(e3.y), z: deg(e3.z) });
+    };
+    el.addEventListener("pointerdown", down);
+    el.addEventListener("pointerup", up);
+    el.style.cursor = "crosshair";
+    return () => {
+      el.removeEventListener("pointerdown", down);
+      el.removeEventListener("pointerup", up);
+      el.style.cursor = "";
+    };
+  }, [picking, onLayFace, data]);
 
   // ---------------------------------------------------------------- UI
   const size = layout?.size;
@@ -383,8 +429,14 @@ export default function PlatePreview({ jobId, plate, printerId, source, colorFor
       <div className="preview-canvas" ref={host} aria-label={tr("3D preview of the build plate. Drag to rotate, pinch to zoom.")}>
         {loading && <div className="preview-msg">{tr("Loading preview…")}</div>}
         {error && !loading && <div className="preview-msg">{tr("Preview not available: {0}", [error])}</div>}
+        {picking && <div className="preview-hint">{tr("Tap the face that should lie on the plate")}</div>}
         {data && !error && (
           <div className="preview-tools">
+            {onLayFace && (
+              <button type="button" className="btn small" aria-pressed={picking} onClick={() => setPicking((p) => !p)}>
+                {picking ? tr("Cancel") : tr("Lay on face")}
+              </button>
+            )}
             <button type="button" className="btn small" onClick={() => three.current?.fit(true)}>
               {tr("Top")}
             </button>

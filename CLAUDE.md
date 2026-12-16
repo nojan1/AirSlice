@@ -286,6 +286,10 @@ screenshots).
   turns it, then it's sliced with `--orient 0 --arrange 1` (+ `--repetitions`). A pre-sliced file is sliced again. Nothing
   checks overlaps or height before slicing: Orca's -102 or "Object conflicts … print-by-object" (a tipped object taller than
   the gantry clearance) says so.
+- Lay on face (PlatePreview `onLayFace`, button in the preview): a tap (< 6 px movement) raycasts `t.models`; meshes carry
+  `userData.objectId` (null for a bare mesh), turned groups `userData.turned`. The face normal in world space is aligned to −Z
+  (`setFromUnitVectors`) and premultiplied onto the group's quaternion, then read back as Euler "ZYX" → `Turn` / `rotate_x/_y/_z`
+  (free angles, rounded to 0.01°). Checked 2026-12-16 on Anders's STL: the preview and the G-code both 22 mm tall.
 - Following prints: `jobs::watch_prints` (every 5 s) matches the printer's
   `subtask_name` to `PrintStart::task_name()`; FINISH → finished, FAILED with
   0x0300400C → cancelled, other FAILED → failed, another task running → unknown.

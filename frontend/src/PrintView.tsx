@@ -856,6 +856,7 @@ function SliceOptions({ job, printers, onChange }: { job: Job; printers: Printer
   useEffect(() => setExcluded([]), [plate]);
   // Projects: degrees each object (3MF id) is turned, counter-clockwise from above.
   const [rotations, setRotations] = useState<Record<string, Turn>>({});
+  const [turnPick, setTurnPick] = useState("");
   useEffect(() => setRotations({}), [plate]);
   const plateObjects = insp.plates.find((p) => p.index === plate)?.objects ?? [];
   const turned = Object.fromEntries(Object.entries(rotations).filter(([id, r]) => isTurned(r) && plateObjects.some((o) => o.id === id) && !excluded.includes(id)));
@@ -1132,6 +1133,13 @@ function SliceOptions({ job, printers, onChange }: { job: Job; printers: Printer
         colorFor={mesh ? meshColorFor : projectColorFor}
         hidden={excluded}
         rotations={mesh ? undefined : turned}
+        onLayFace={(id, t) => {
+          if (mesh) setTransform((v) => ({ ...v, rotate_x: t.x, rotate_y: t.y, rotate_z: t.z, auto_orient: false }));
+          else if (id) {
+            setRotations((r) => ({ ...r, [id]: t }));
+            setTurnPick(id);
+          }
+        }}
         note={
           mesh
             ? tr("The slicer decides the final placement and may turn the model to lie flat.")
@@ -1243,6 +1251,8 @@ function SliceOptions({ job, printers, onChange }: { job: Job; printers: Printer
               objects={plateObjects.map((o, i) => ({ id: o.id, label: objectLabels[i] })).filter((o) => !excluded.includes(o.id))}
               value={rotations}
               onChange={setRotations}
+              picked={turnPick}
+              onPick={setTurnPick}
             />
           )}
         </div>
@@ -2092,8 +2102,19 @@ function AngleStepper({ label, value, onChange, left, right }: { label: string; 
 }
 
 /** Turn and tip over objects of a project on the plate. */
-function ObjectRotate({ objects, value, onChange }: { objects: { id: string; label: string }[]; value: Record<string, Turn>; onChange: (r: Record<string, Turn>) => void }) {
-  const [picked, setPicked] = useState("");
+function ObjectRotate({
+  objects,
+  value,
+  onChange,
+  picked,
+  onPick: setPicked,
+}: {
+  objects: { id: string; label: string }[];
+  value: Record<string, Turn>;
+  onChange: (r: Record<string, Turn>) => void;
+  picked: string;
+  onPick: (id: string) => void;
+}) {
   const id = objects.some((o) => o.id === picked) ? picked : objects[0]?.id;
   if (!id) return null;
   const turn = value[id] ?? {};
@@ -2191,6 +2212,14 @@ function TransformControls({ value, onChange }: { value: MeshTransform; onChange
           </div>
         </div>
       ))}
+      {[rotate, tipX, tipY].some((d) => norm(d) % 90 !== 0) && (
+        <p className="faint small" style={{ margin: "6px 0 0" }}>
+          {tr("Laid on the face you picked in the preview.")}{" "}
+          <button type="button" className="linkish small" onClick={() => set({ rotate_x: 0, rotate_y: 0, rotate_z: 0, auto_orient: undefined })}>
+            {tr("Undo turning")}
+          </button>
+        </p>
+      )}
       <label className="check">
         <input type="checkbox" checked={orient} onChange={(e) => set({ auto_orient: e.target.checked })} />
         <span>{tr("Lay flat automatically{0}", [(rotate !== 0 || tipX !== 0 || tipY !== 0) && orient ? tr(" (may undo the rotation)") : ""])}</span>
