@@ -290,6 +290,17 @@ pub async fn layer(State(state): State<Shared>, Path((id, n)): Path<(String, usi
     Ok(([(header::CACHE_CONTROL, "private, max-age=300")], Json(json!({ "z": z, "paths": paths }))).into_response())
 }
 
+/// Support paths of the whole print for the 3D preview: `[z, x, y, x, y, …]`
+/// in 1/100 mm; empty when the slice has none.
+pub async fn supports(State(state): State<Shared>, Path(id): Path<String>) -> ApiResult<axum::response::Response> {
+    let (gcode, index) = layer_index(&state, &id).await?;
+    let paths = tokio::task::spawn_blocking(move || crate::gcode::support_paths(&gcode, &index))
+        .await
+        .map_err(|e| AppError::bad_request(e.to_string()))?
+        .map_err(|e| AppError::bad_request(format!("{e:#}")))?;
+    Ok(([(header::CACHE_CONTROL, "private, max-age=300")], Json(json!({ "paths": paths }))).into_response())
+}
+
 /// The picture taken when the print ended.
 /// Ended prints, newest first: the print history for Home Assistant and others.
 #[derive(Deserialize)]

@@ -122,6 +122,26 @@ function plateTexture(width: number, depth: number): THREE.CanvasTexture {
 
 export default function PlatePreview({ jobId, plate, printerId, source, colorFor, transform, note, hidden, rotations, onLayFace }: Props) {
   const [picking, setPicking] = useState(false);
+  // Sliced: support paths from the G-code, `[z, x, y, x, y, …]` in 1/100 mm.
+  const [showSupports, setShowSupports] = useState(false);
+  const [supports, setSupports] = useState<number[][] | null>(null);
+  const [supportsError, setSupportsError] = useState<string | null>(null);
+  useEffect(() => {
+    setSupports(null);
+    setShowSupports(false);
+  }, [jobId, plate, source]);
+  useEffect(() => {
+    if (!showSupports || supports) return;
+    let cancelled = false;
+    setSupportsError(null);
+    api
+      .get<{ paths: number[][] }>(`jobs/${jobId}/supports`)
+      .then((d) => !cancelled && setSupports(d.paths))
+      .catch((e) => !cancelled && setSupportsError((e as Error).message));
+    return () => {
+      cancelled = true;
+    };
+  }, [showSupports, supports, jobId]);
   const host = useRef<HTMLDivElement>(null);
   const [data, setData] = useState<PreviewData | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -134,6 +154,7 @@ export default function PlatePreview({ jobId, plate, printerId, source, colorFor
     models: THREE.Group;
     render: () => void;
     fit: (top?: boolean) => void;
+    overlay: THREE.Group;
   } | null>(null);
 
   // ---------------------------------------------------------------- fetch
@@ -221,6 +242,8 @@ export default function PlatePreview({ jobId, plate, printerId, source, colorFor
 
     const models = new THREE.Group();
     scene.add(models);
+    const overlay = new THREE.Group();
+    scene.add(overlay);
 
     const camera = new THREE.PerspectiveCamera(35, el.clientWidth / el.clientHeight, 1, 10000);
     camera.up.set(0, 0, 1);
@@ -265,7 +288,7 @@ export default function PlatePreview({ jobId, plate, printerId, source, colorFor
     });
     ro.observe(el);
 
-    three.current = { renderer, scene, camera, controls, models, render, fit };
+    three.current = { renderer, scene, camera, controls, models, render, fit, overlay };
     return () => {
       ro.disconnect();
       controls.dispose();
@@ -340,6 +363,8 @@ export default function PlatePreview({ jobId, plate, printerId, source, colorFor
         color: new THREE.Color(colorFor?.(o.filament, o.color) ?? o.color ?? FALLBACK[(o.filament - 1 + i) % FALLBACK.length]),
         roughness: 0.55,
         metalness: 0.02,
+        // See-through while supports are shown, so the ones under overhangs show.
+        ...(showSupports && supports?.length ? { transparent: true, opacity: 0.35, depthWrite: false } : {}),
       });
     if (data.kind === "layout") {
       // A turned object (all its filament parts) turns about the middle of its box.
@@ -387,7 +412,36 @@ export default function PlatePreview({ jobId, plate, printerId, source, colorFor
       }
     }
     t.fit();
-  }, [data, layout, geometries, colorFor, hidden?.join(), JSON.stringify(rotations ?? {})]);
+  }, [data, layout, geometries, colorFor, hidden?.join(), JSON.stringify(rotations ?? {}), showSupports && !!supports?.length]);
+
+  // Supports as lines, one layer above the other.
+  useEffect(() => {
+    const t = three.current;
+    if (!t) return;
+    t.overlay.children.forEach((o) => {
+      const l = o as THREE.LineSegments;
+      l.geometry.dispose();
+      (l.material as THREE.Material).dispose();
+    });
+    t.overlay.clear();
+    if (showSupports && supports?.length) {
+      let n = 0;
+      for (const p of supports) n += Math.max(0, (p.length - 1) / 2 - 1);
+      const pos = new Float32Array(n * 6);
+      let k = 0;
+      for (const p of supports) {
+        const z = p[0] / 100;
+        for (let i = 1; i + 3 < p.length; i += 2) {
+          pos.set([p[i] / 100, p[i + 1] / 100, z, p[i + 2] / 100, p[i + 3] / 100, z], k);
+          k += 6;
+        }
+      }
+      const g = new THREE.BufferGeometry();
+      g.setAttribute("position", new THREE.BufferAttribute(pos, 3));
+      t.overlay.add(new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color: 0x3fbf4f })));
+    }
+    t.render();
+  }, [showSupports, supports, data]);
 
   // ---------------------------------------------------------------- lay on face
   // A tap (not a drag) on a model while picking: turn it so that face points down.
@@ -438,8 +492,18 @@ export default function PlatePreview({ jobId, plate, printerId, source, colorFor
         {loading && <div className="preview-msg">{tr("Loading preview…")}</div>}
         {error && !loading && <div className="preview-msg">{tr("Preview not available: {0}", [error])}</div>}
         {picking && <div className="preview-hint">{tr("Tap the face that should lie on the plate")}</div>}
+        {showSupports && (supportsError || (supports && !supports.length) || !supports) && (
+          <div className="preview-hint">
+            {supportsError ? tr("Supports not available: {0}", [supportsError]) : !supports ? tr("Loading supports…") : tr("This print has no supports.")}
+          </div>
+        )}
         {data && !error && (
           <div className="preview-tools">
+            {source === "sliced" && (
+              <button type="button" className="btn small" aria-pressed={showSupports} onClick={() => setShowSupports((v) => !v)}>
+                {tr("Supports")}
+              </button>
+            )}
             {onLayFace && (
               <button type="button" className="btn small" aria-pressed={picking} onClick={() => setPicking((p) => !p)}>
                 {picking ? tr("Cancel") : tr("Lay on face")}

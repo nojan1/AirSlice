@@ -107,6 +107,7 @@ pub fn router(state: Shared) -> Router<Shared> {
         .route("/prints/import", post(jobs::import_print))
         .route("/jobs/{id}/layers", get(jobs::layers))
         .route("/jobs/{id}/layers/{n}", get(jobs::layer))
+        .route("/jobs/{id}/supports", get(jobs::supports))
         .route("/jobs/{id}/plates/{plate}/thumbnail", get(jobs::thumbnail))
         .route("/jobs/{id}/extras/{extra}/plates/{plate}/thumbnail", get(jobs::extra_thumbnail))
         .route("/jobs/{id}/preview", get(jobs::preview))

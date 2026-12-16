@@ -407,6 +407,11 @@ screenshots).
   Extrusion without X/Y movement is a purge at the chute (x −48 on A1/P1) and is
   skipped, or it stretches the framing. T255/T1000 are macro internals. Trex 2.2 M
   lines: index 0.8 s (release), a layer ~20 ms / ~100 KB gzipped.
+- Supports in 3D (`GET jobs/{id}/supports`, `gcode::support_paths`, "Supports" on the sliced preview): every path whose
+  feature name contains "support", points closer than 0.6 mm dropped, at most 600 k points (whole layers dropped evenly
+  past that), cached as `layers-…supports-v1.json`. Drawn as green LineSegments at each layer's Z over a see-through model
+  (opacity 0.35). G-code XY and the sliced layout share plate coordinates. Anders's tree-supported holder: 58 k points, 0.4 s,
+  700 KB before gzip.
 - Quick settings (`SliceTweaks` → Orca keys `layer_height`, `wall_loops`,
   `sparse_infill_density` "40%", `enable_support` + `support_type` "tree(auto)",
   `brim_type` outer_only/no_brim + `brim_width`) are written like the build plate: into

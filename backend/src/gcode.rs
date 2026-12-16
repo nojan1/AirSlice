@@ -375,6 +375,56 @@ pub fn build_index(mut r: impl BufRead) -> anyhow::Result<Index> {
     Ok(Index { version: INDEX_VERSION, layers, bounds, features: features.0 })
 }
 
+/// Points sent for the 3D support view at most; more drops whole layers evenly.
+const SUPPORT_POINTS: usize = 600_000;
+/// Support points closer than this to the last kept one are dropped (mm).
+const SUPPORT_STEP: f64 = 0.6;
+
+/// Every support path of the print for the 3D preview: `[z, x, y, x, y, …]`
+/// in 1/100 mm, z being the layer's top. Cached beside the G-code copy (its
+/// name carries the slice, and older `layers-` files go with a new slice).
+pub fn support_paths(gcode: &Path, index: &Index) -> anyhow::Result<Vec<Vec<i32>>> {
+    let cache = gcode.with_extension("supports-v1.json");
+    if let Ok(text) = std::fs::read(&cache)
+        && let Ok(v) = serde_json::from_slice(&text)
+    {
+        return Ok(v);
+    }
+    let is_support = |name: &str| name.to_ascii_lowercase().contains("support");
+    let wanted: Vec<u8> = index.features.iter().enumerate().filter(|(_, f)| is_support(f)).map(|(i, _)| i as u8).collect();
+    let mut layers: Vec<Vec<Vec<i32>>> = Vec::with_capacity(index.layers.len());
+    let mut total = 0;
+    if !wanted.is_empty() {
+        for (n, layer) in index.layers.iter().enumerate() {
+            let z = (layer.z * 100.0).round() as i32;
+            let mut out = Vec::new();
+            for p in read_layer(gcode, index, n)?.into_iter().filter(|p| wanted.contains(&p.feature)) {
+                let mut path = vec![z, p.points[0], p.points[1]];
+                let mut last = (p.points[0], p.points[1]);
+                let pts = p.points.as_chunks::<2>().0;
+                for (i, xy) in pts.iter().enumerate().skip(1) {
+                    let far = (((xy[0] - last.0) as f64).hypot((xy[1] - last.1) as f64)) >= SUPPORT_STEP * 100.0;
+                    if far || i == pts.len() - 1 {
+                        path.extend(xy);
+                        last = (xy[0], xy[1]);
+                    }
+                }
+                if path.len() >= 5 {
+                    total += (path.len() - 1) / 2;
+                    out.push(path);
+                }
+            }
+            layers.push(out);
+        }
+    }
+    let every = total.div_ceil(SUPPORT_POINTS).max(1);
+    let paths: Vec<Vec<i32>> = layers.into_iter().enumerate().filter(|(n, _)| n % every == 0).flat_map(|(_, l)| l).collect();
+    let tmp = cache.with_extension("part");
+    std::fs::write(&tmp, serde_json::to_vec(&paths)?)?;
+    std::fs::rename(&tmp, &cache)?;
+    Ok(paths)
+}
+
 /// Extrusion paths of one layer.
 pub fn read_layer(gcode: &Path, index: &Index, n: usize) -> anyhow::Result<Vec<PathOut>> {
     let layer = index.layers.get(n).context("no such layer")?;
@@ -459,6 +509,38 @@ G2 I1 J0 E.3
         assert_eq!(p[0].points[..2], [3000, 2000]);
         assert_eq!(p[0].points[p[0].points.len() - 2..], [3000, 2000]);
         assert!(p[0].points.len() > 10);
+    }
+
+    #[test]
+    fn support_paths_of_every_layer() {
+        let g = "\
+; CHANGE_LAYER
+; Z_HEIGHT: 0.2
+; LAYER_HEIGHT: 0.2
+; FEATURE: Support
+G1 X0 Y0 F600
+G1 X0.1 Y0 E.1
+G1 X0.2 Y0 E.1
+G1 X5 Y0 E.5
+; FEATURE: Outer wall
+G1 X5 Y5 E.5
+; CHANGE_LAYER
+; Z_HEIGHT: 0.4
+; LAYER_HEIGHT: 0.2
+; FEATURE: Support interface
+G1 X0 Y5 E.5
+";
+        let dir = std::env::temp_dir().join(format!("as-gcode-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("layers-1-0-0.gcode");
+        std::fs::write(&path, g).unwrap();
+        let index = build_index(g.as_bytes()).unwrap();
+        let paths = support_paths(&path, &index).unwrap();
+        // The short steps are dropped; the walls aren't support.
+        assert_eq!(paths, vec![vec![20, 0, 0, 500, 0], vec![40, 500, 500, 0, 500]]);
+        // Read again from the cache.
+        assert_eq!(support_paths(&path, &index).unwrap(), paths);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
