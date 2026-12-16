@@ -102,6 +102,7 @@ export function App() {
 
   return (
     <div className="app">
+      <main className="app-scroll">
       {section === "print" && (
         <PrintView
           key={jobId ?? "new"}
@@ -148,6 +149,7 @@ export function App() {
           {tr("AirSlice {0} alpha{1}", [info.version, info.slicer.available && info.slicer.version ? tr(" · OrcaSlicer {0}", [info.slicer.version]) : ""])}
         </p>
       )}
+      </main>
 
       <div className="tabbar">
         <nav aria-label={tr("Sections")}>

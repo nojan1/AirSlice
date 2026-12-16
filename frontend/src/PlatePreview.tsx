@@ -49,7 +49,12 @@ type Props = {
   rotations?: Record<string, Turn>;
   /** Offers "Lay on face": the tapped face goes down. Gets the object id (null for a bare mesh) and its new turn. */
   onLayFace?: (objectId: string | null, turn: Turn) => void;
+  /** Offers "Move" (drag an object) and "Arrange". Gets each moved object's id (null for a bare mesh) and its whole move in mm. */
+  onMove?: (moves: { id: string | null; dx: number; dy: number }[]) => void;
 };
+
+/** One object (or one bare model) on the plate, as Move and Arrange see it. */
+type Movable = { id: string | null; move: [number, number] };
 
 const FALLBACK = ["#d9dde0", "#3a6ea5", "#c0392b", "#2f7d5b", "#d9a441", "#7d4fa6", "#4d575e"];
 const GAP = 6; // mm between copies, roughly what the arranger leaves
@@ -120,8 +125,12 @@ function plateTexture(width: number, depth: number): THREE.CanvasTexture {
   return t;
 }
 
-export default function PlatePreview({ jobId, plate, printerId, source, colorFor, transform, note, hidden, rotations, onLayFace }: Props) {
+export default function PlatePreview({ jobId, plate, printerId, source, colorFor, transform, note, hidden, rotations, onLayFace, onMove }: Props) {
   const [picking, setPicking] = useState(false);
+  const [moving, setMoving] = useState(false);
+  const [offPlate, setOffPlate] = useState(false);
+  const [placedSize, setPlacedSize] = useState<number[] | null>(null);
+  const fitted = useRef("");
   // Sliced: support paths from the G-code, `[z, x, y, x, y, …]` in 1/100 mm.
   const [showSupports, setShowSupports] = useState(false);
   const [supports, setSupports] = useState<number[][] | null>(null);
@@ -350,9 +359,11 @@ export default function PlatePreview({ jobId, plate, printerId, source, colorFor
       const rowW = inRow * w + (inRow - 1) * GAP;
       copies.push([cx - rowW / 2 + w / 2 + c * (w + GAP), cy + ext[1] / 2 - d / 2 - r * (d + GAP)]);
     }
+    const move: [number, number] = [transform?.move_x ?? 0, transform?.move_y ?? 0];
+    if (n === 1) copies[0] = [cx + move[0], cy + move[1]];
     const fits = ext[0] <= data.bed.width && ext[1] <= data.bed.depth && h <= data.bed.height;
-    return { copies, size: [w, d, h], extent: ext, fits, s, rot, turn };
-  }, [data, geometries, transform?.scale_percent, transform?.rotate_z, transform?.rotate_x, transform?.rotate_y, transform?.copies]);
+    return { copies, size: [w, d, h], extent: ext, fits, s, rot, turn, move };
+  }, [data, geometries, transform?.scale_percent, transform?.rotate_z, transform?.rotate_x, transform?.rotate_y, transform?.copies, transform?.move_x, transform?.move_y]);
 
   useEffect(() => {
     const t = three.current;
@@ -367,34 +378,31 @@ export default function PlatePreview({ jobId, plate, printerId, source, colorFor
         ...(showSupports && supports?.length ? { transparent: true, opacity: 0.35, depthWrite: false } : {}),
       });
     if (data.kind === "layout") {
-      // A turned object (all its filament parts) turns about the middle of its box.
-      const groups = new Map<string, THREE.Group>();
-      const boxes = new Map<string, THREE.Box3>();
+      // Each object (all its filament parts) is a group that turns about the middle of its box.
+      const groups = new Map<string, { g: THREE.Group; box: THREE.Box3; id: string }>();
       data.objects.forEach((o, i) => {
         if (hidden?.includes(o.object_id)) return;
         const mesh = new THREE.Mesh(geometries[i], material(o, i));
         mesh.userData.objectId = o.object_id;
-        const turn = rotations?.[o.object_id];
-        if (!turn || !((turn.x ?? 0) % 360 || (turn.y ?? 0) % 360 || (turn.z ?? 0) % 360)) {
-          t.models.add(mesh);
-          return;
-        }
         const key = `${o.object_id}/${o.instance}`;
-        if (!groups.has(key)) {
-          groups.set(key, new THREE.Group());
-          boxes.set(key, new THREE.Box3());
+        let entry = groups.get(key);
+        if (!entry) {
+          entry = { g: new THREE.Group(), box: new THREE.Box3(), id: o.object_id };
+          groups.set(key, entry);
         }
         geometries[i].computeBoundingBox();
-        boxes.get(key)!.union(geometries[i].boundingBox!);
-        groups.get(key)!.add(mesh);
+        entry.box.union(geometries[i].boundingBox!);
+        entry.g.add(mesh);
       });
-      // Like the slicer: the footprint's middle stays put and the lowest point keeps its height.
-      for (const [key, g] of groups) {
-        const before = boxes.get(key)!;
-        const c = before.getCenter(new THREE.Vector3());
+      // Like the slicer: the footprint's middle stays put (plus the move) and the lowest point keeps its height.
+      for (const { g, box, id } of groups.values()) {
+        const c = box.getCenter(new THREE.Vector3());
+        const turn = rotations?.[id] ?? {};
+        const move: [number, number] = [turn.dx ?? 0, turn.dy ?? 0];
         g.children.forEach((m) => m.position.set(-c.x, -c.y, -c.z));
-        placeTurned(g, rotations![key.split("/")[0]], c.x, c.y, before.min.z);
+        placeTurned(g, turn, c.x + move[0], c.y + move[1], box.min.z);
         g.userData.turned = true;
+        g.userData.movable = { id, move } satisfies Movable;
         t.models.add(g);
       }
     } else {
@@ -407,11 +415,23 @@ export default function PlatePreview({ jobId, plate, printerId, source, colorFor
         g.add(inner);
         placeTurned(g, layout.turn ?? {}, x, y, 0);
         g.userData.turned = true;
+        // Copies are laid out by the slicer; one model can be moved.
+        if (layout.copies.length === 1 && layout.move) g.userData.movable = { id: null, move: layout.move } satisfies Movable;
         g.children[0].children.forEach((m) => (m.userData.objectId = null));
         t.models.add(g);
       }
     }
-    t.fit();
+    // Anything past the plate's edge (0.5 mm slack)?
+    const all = new THREE.Box3().setFromObject(t.models, true);
+    setOffPlate(!all.isEmpty() && (all.min.x < -0.5 || all.min.y < -0.5 || all.max.x > data.bed.width + 0.5 || all.max.y > data.bed.depth + 0.5));
+    const placed = all.getSize(new THREE.Vector3());
+    setPlacedSize(data.kind === "layout" && !all.isEmpty() ? [placed.x, placed.y, placed.z] : null);
+    // Frame the view when the model changes, not after every move or turn.
+    const view = `${data.bounds.join()}/${data.kind === "model" ? `${layout.s}/${layout.copies.length}` : ""}`;
+    if (fitted.current !== view) {
+      fitted.current = view;
+      t.fit();
+    } else t.render();
   }, [data, layout, geometries, colorFor, hidden?.join(), JSON.stringify(rotations ?? {}), showSupports && !!supports?.length]);
 
   // Supports as lines, one layer above the other.
@@ -482,8 +502,116 @@ export default function PlatePreview({ jobId, plate, printerId, source, colorFor
     };
   }, [picking, onLayFace, data]);
 
+  // ---------------------------------------------------------------- move
+  // While moving, a drag that starts on an object moves it across the plate;
+  // a drag anywhere else still turns the view. Listening on the holder while
+  // capturing runs before OrbitControls, so the view stays still.
+  useEffect(() => {
+    const t = three.current;
+    const holderEl = host.current;
+    if (!t || !holderEl || !moving || !onMove) return;
+    const canvas = t.renderer.domElement;
+    let drag: { groups: THREE.Object3D[]; from: THREE.Vector3[]; start: THREE.Vector3; plane: THREE.Plane; pointer: number; movable: Movable } | null = null;
+    const ray = (e: PointerEvent) => {
+      const r = canvas.getBoundingClientRect();
+      const rc = new THREE.Raycaster();
+      rc.setFromCamera(new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1), t.camera);
+      return rc;
+    };
+    const down = (e: PointerEvent) => {
+      if (e.target !== canvas || drag) return;
+      const hit = ray(e).intersectObject(t.models, true)[0];
+      let top: THREE.Object3D | null = hit?.object ?? null;
+      while (top && top.parent !== t.models) top = top.parent;
+      const movable = top?.userData.movable as Movable | undefined;
+      if (!hit || !movable) return;
+      e.stopImmediatePropagation();
+      e.preventDefault();
+      const groups = t.models.children.filter((g) => (g.userData.movable as Movable | undefined)?.id === movable.id);
+      drag = { groups, from: groups.map((g) => g.position.clone()), start: hit.point.clone(), plane: new THREE.Plane(new THREE.Vector3(0, 0, 1), -hit.point.z), pointer: e.pointerId, movable };
+      canvas.setPointerCapture(e.pointerId);
+    };
+    const step = (e: PointerEvent) => {
+      if (!drag || e.pointerId !== drag.pointer) return null;
+      e.stopImmediatePropagation();
+      const p = ray(e).ray.intersectPlane(drag.plane, new THREE.Vector3());
+      return p ? p.sub(drag.start) : null;
+    };
+    const move = (e: PointerEvent) => {
+      const d = step(e);
+      if (!d || !drag) return;
+      drag.groups.forEach((g, i) => g.position.set(drag!.from[i].x + d.x, drag!.from[i].y + d.y, drag!.from[i].z));
+      t.render();
+    };
+    const up = (e: PointerEvent) => {
+      const d = step(e);
+      if (!drag) return;
+      const { movable } = drag;
+      drag = null;
+      if (canvas.hasPointerCapture(e.pointerId)) canvas.releasePointerCapture(e.pointerId);
+      if (!d || Math.hypot(d.x, d.y) < 0.05) return;
+      const r = (v: number) => Math.round(v * 10) / 10;
+      onMove([{ id: movable.id, dx: r(movable.move[0] + d.x), dy: r(movable.move[1] + d.y) }]);
+    };
+    const opts = { capture: true };
+    holderEl.addEventListener("pointerdown", down, opts);
+    holderEl.addEventListener("pointermove", move, opts);
+    holderEl.addEventListener("pointerup", up, opts);
+    holderEl.addEventListener("pointercancel", up, opts);
+    canvas.style.cursor = "grab";
+    return () => {
+      holderEl.removeEventListener("pointerdown", down, opts);
+      holderEl.removeEventListener("pointermove", move, opts);
+      holderEl.removeEventListener("pointerup", up, opts);
+      holderEl.removeEventListener("pointercancel", up, opts);
+      canvas.style.cursor = "";
+    };
+  }, [moving, onMove, data]);
+
+  /** Lay the objects out in rows across the middle of the plate, GAP apart, as they stand now. */
+  const arrange = () => {
+    const t = three.current;
+    if (!t || !data || !onMove) return;
+    const items = new Map<string | null, { box: THREE.Box3; move: [number, number] }>();
+    for (const g of t.models.children) {
+      const m = g.userData.movable as Movable | undefined;
+      if (!m) continue;
+      const b = new THREE.Box3().setFromObject(g, true);
+      const e = items.get(m.id);
+      if (e) e.box.union(b);
+      else items.set(m.id, { box: b, move: m.move });
+    }
+    const list = [...items].map(([id, { box, move }]) => ({ id, move, w: box.max.x - box.min.x, d: box.max.y - box.min.y, cx: (box.min.x + box.max.x) / 2, cy: (box.min.y + box.max.y) / 2 }));
+    if (!list.length) return;
+    list.sort((a, b) => b.d - a.d || b.w - a.w);
+    const rows: { items: typeof list; w: number; d: number }[] = [];
+    for (const it of list) {
+      const row = rows[rows.length - 1];
+      if (row && row.w + GAP + it.w <= data.bed.width - 2 * GAP) {
+        row.items.push(it);
+        row.w += GAP + it.w;
+        row.d = Math.max(row.d, it.d);
+      } else rows.push({ items: [it], w: it.w, d: it.d });
+    }
+    const depth = rows.reduce((s, r) => s + r.d, 0) + GAP * (rows.length - 1);
+    const r = (v: number) => Math.round(v * 10) / 10;
+    const moves: { id: string | null; dx: number; dy: number }[] = [];
+    let top = data.bed.depth / 2 + depth / 2;
+    for (const row of rows) {
+      let x = data.bed.width / 2 - row.w / 2;
+      for (const it of row.items) {
+        const [tx, ty] = [x + it.w / 2, top - row.d / 2];
+        moves.push({ id: it.id, dx: r(it.move[0] + tx - it.cx), dy: r(it.move[1] + ty - it.cy) });
+        x += it.w + GAP;
+      }
+      top -= row.d + GAP;
+    }
+    onMove(moves);
+  };
+  const canMove = !!onMove && !!data && (data.kind === "layout" || (layout?.copies.length ?? 0) === 1);
+
   // ---------------------------------------------------------------- UI
-  const size = layout?.size;
+  const size = placedSize ?? layout?.size;
   const count = data ? (data.kind === "model" ? (layout?.copies.length ?? 1) : new Set(data.objects.map((o) => o.instance)).size) : 0;
 
   return (
@@ -492,6 +620,7 @@ export default function PlatePreview({ jobId, plate, printerId, source, colorFor
         {loading && <div className="preview-msg">{tr("Loading preview…")}</div>}
         {error && !loading && <div className="preview-msg">{tr("Preview not available: {0}", [error])}</div>}
         {picking && <div className="preview-hint">{tr("Tap the face that should lie on the plate")}</div>}
+        {moving && <div className="preview-hint">{tr("Drag an object to move it. Drag elsewhere to turn the view.")}</div>}
         {showSupports && (supportsError || (supports && !supports.length) || !supports) && (
           <div className="preview-hint">
             {supportsError ? tr("Supports not available: {0}", [supportsError]) : !supports ? tr("Loading supports…") : tr("This print has no supports.")}
@@ -504,9 +633,19 @@ export default function PlatePreview({ jobId, plate, printerId, source, colorFor
                 {tr("Supports")}
               </button>
             )}
-            {onLayFace && (
-              <button type="button" className="btn small" aria-pressed={picking} onClick={() => setPicking((p) => !p)}>
+            {onLayFace && !moving && (
+              <button type="button" className="btn small" aria-pressed={picking} onClick={() => (setMoving(false), setPicking((p) => !p))}>
                 {picking ? tr("Cancel") : tr("Lay on face")}
+              </button>
+            )}
+            {canMove && (
+              <button type="button" className="btn small" aria-pressed={moving} onClick={() => (setPicking(false), setMoving((m) => !m))}>
+                {moving ? tr("Done") : tr("Move")}
+              </button>
+            )}
+            {canMove && moving && (
+              <button type="button" className="btn small" onClick={arrange}>
+                {data.kind === "model" ? tr("Centre") : tr("Arrange")}
               </button>
             )}
             <button type="button" className="btn small" onClick={() => three.current?.fit(true)}>
@@ -529,6 +668,7 @@ export default function PlatePreview({ jobId, plate, printerId, source, colorFor
             {tr(" on a {0} × {1} mm plate", [Math.round(data.bed.width), Math.round(data.bed.depth)])}
           </span>
           {layout && !layout.fits && <span className="preview-warn">{tr("Too big for the plate at this size.")}</span>}
+          {offPlate && (layout?.fits ?? true) && <span className="preview-warn">{data.kind === "model" ? tr("The model is off the plate. Move it back or press Centre.") : tr("Part of the print is off the plate. Move it back or press Arrange.")}</span>}
           {note && <span className="faint preview-note">{note}</span>}
         </figcaption>
       )}

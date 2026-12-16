@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Move objects on the plate: tap "Move" in the 3D preview and drag an object (or a single STL) where you want it. "Arrange" lays all objects out in rows in the middle of the plate ("Centre" for a single model). The slice keeps the placement. A warning shows when something sticks out past the plate.
+- 3MF files from CAD programs (no Bambu/Orca project data) are placed in the middle of the plate as shown in the preview. Parts that overlap, like a donut with its icing and sprinkles, are joined into one object instead of being laid out side by side.
+- The tab bar stays at the bottom of the screen on iPhone after scrolling down and up again.
+
 ## 0.4.12
 
 - Turn and tip models on the plate: every object of a 3MF project (and a single STL, OBJ or STEP) can be rotated flat on the plate and tipped forward or sideways, in 15° steps or by any angle. A tipped object is put down flat where it stood.

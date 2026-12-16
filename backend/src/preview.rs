@@ -50,6 +50,13 @@ impl Bed {
         Bed { shape: vec![[0.0, 0.0], [width, 0.0], [width, depth], [0.0, depth]], width, depth, height }
     }
 
+    /// The middle of the printable area.
+    pub fn centre(&self) -> (f32, f32) {
+        let x0 = self.shape.iter().map(|p| p[0]).fold(f32::MAX, f32::min);
+        let y0 = self.shape.iter().map(|p| p[1]).fold(f32::MAX, f32::min);
+        if x0 == f32::MAX { (self.width / 2.0, self.depth / 2.0) } else { (x0 + self.width / 2.0, y0 + self.depth / 2.0) }
+    }
+
     /// From OrcaSlicer settings: `printable_area` = ["0x0","256x0",…].
     pub fn from_settings(area: &[String], height: Option<f32>) -> Option<Self> {
         let shape: Vec<[f32; 2]> = area
@@ -827,7 +834,10 @@ pub fn project_preview(path: &Path, plate: u32, fallback_bed: Bed) -> anyhow::Re
                 bed = b;
             }
         }
-    let settings = read_zip_text(&mut zip, "Metadata/model_settings.config").map(|t| parse_settings(&t)).unwrap_or_default();
+    let model_settings = read_zip_text(&mut zip, "Metadata/model_settings.config");
+    // A plain 3MF (CAD export) is centred on the bed, as slicing does.
+    let plain = model_settings.is_none();
+    let settings = model_settings.map(|t| parse_settings(&t)).unwrap_or_default();
 
     let root = read_zip_model(&mut zip, "3D/3dmodel.model")?.ok_or_else(|| anyhow!("the 3MF has no 3D model"))?;
     let mut files: HashMap<String, ModelFile> = HashMap::new();
@@ -936,8 +946,9 @@ pub fn project_preview(path: &Path, plate: u32, fallback_bed: Bed) -> anyhow::Re
     // centre it so the preview is useful.
     let b = bounds_of(&parts.iter().map(|p| &p.3).collect::<Vec<_>>());
     let (cx, cy) = ((b[0] + b[3]) / 2.0, (b[1] + b[4]) / 2.0);
-    if cx < -bed.width * 0.1 || cx > bed.width * 1.1 || cy < -bed.depth * 0.1 || cy > bed.depth * 1.1 {
-        shift(&mut parts, bed.width / 2.0 - cx, bed.depth / 2.0 - cy);
+    if plain || cx < -bed.width * 0.1 || cx > bed.width * 1.1 || cy < -bed.depth * 0.1 || cy > bed.depth * 1.1 {
+        let (mx, my) = bed.centre();
+        shift(&mut parts, mx - cx, my - cy);
     }
     finish("layout", bed, parts)
 }

@@ -202,6 +202,9 @@ export interface MeshTransform {
   /** Tipped over around X (front to back) and Y (sideways), degrees. */
   rotate_x?: number;
   rotate_y?: number;
+  /** A single model moved from the middle of the bed, mm (+X right, +Y back). */
+  move_x?: number;
+  move_y?: number;
   auto_orient?: boolean;
 }
 
@@ -210,6 +213,9 @@ export interface Turn {
   x?: number;
   y?: number;
   z?: number;
+  /** Moved on the plate after turning, mm (+X right, +Y back). */
+  dx?: number;
+  dy?: number;
 }
 
 export interface QueuedPrintOptions {

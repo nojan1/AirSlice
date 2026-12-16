@@ -167,6 +167,14 @@ pub fn inspect(path: &Path) -> anyhow::Result<Inspection> {
         idx.sort_unstable();
         idx.dedup();
         plates = idx.into_iter().map(|i| PlateInfo { index: i, name: None, has_thumbnail: false, object_count: 0, objects: vec![], prediction_secs: None, weight_g: None, filaments: None }).collect();
+        // A plain 3MF: every build item is an object on its one plate.
+        if sliced_plates.is_empty()
+            && let Some(model) = read_text(&mut zip, "3D/3dmodel.model")
+            && let [plate] = plates.as_mut_slice()
+        {
+            plate.objects = plain_objects(&model);
+            plate.object_count = plate.objects.len() as u32;
+        }
     }
     // A sliced file can only print the plates that have G-code.
     if !sliced_plates.is_empty() {
@@ -440,6 +448,22 @@ pub fn edit_settings(src: &Path, dest: &Path, drop: &[String], set: &[(String, S
 /// The others stay in the file but no longer belong to the plate, which is
 /// how OrcaSlicer leaves them out (removing their build item breaks loading).
 pub fn keep_plate_objects(src: &Path, dest: &Path, plate: u32, keep: &[String]) -> anyhow::Result<()> {
+    if !is_plain(src) {
+        return keep_project_objects(src, dest, plate, keep);
+    }
+    // A plain 3MF has no plates: its build items are the objects.
+    let item = regex::Regex::new(r#"(?s)\s*<item\b[^>]*?(?:/>|>.*?</item>)"#)?;
+    let object_id = regex::Regex::new(r#"\bobjectid="([^"]*)""#)?;
+    rewrite(src, dest, &["3D/3dmodel.model"], |_, text| {
+        let edited = item.replace_all(&text, |m: &regex::Captures| {
+            let id = object_id.captures(&m[0]).map(|c| c[1].to_string()).unwrap_or_default();
+            if keep.contains(&id) { m[0].to_string() } else { String::new() }
+        });
+        Ok(edited.into_owned().into_bytes())
+    })
+}
+
+fn keep_project_objects(src: &Path, dest: &Path, plate: u32, keep: &[String]) -> anyhow::Result<()> {
     let instance = regex::Regex::new(r#"(?s)\s*<model_instance>.*?</model_instance>"#)?;
     let object_id = regex::Regex::new(r#"key="object_id" value="([^"]*)""#)?;
     let plate_block = regex::Regex::new(r#"(?s)<plate>.*?</plate>"#)?;
@@ -496,6 +520,7 @@ fn turn_items(src: &Path, dest: &Path, turns: &[(String, Turn)], scale: Option<f
             if let Some(c) = centre {
                 turned = centre_footprint(&turned, pts, c);
             }
+            turned = shift_transform(&turned, turn.dx, turn.dy);
             match current {
                 Some(_) => transform.replace(tag, format!(r#"transform="{turned}""#).as_str()).into_owned(),
                 None => tag.replacen("<item", &format!(r#"<item transform="{turned}""#), 1),
@@ -521,6 +546,196 @@ pub fn rotate_all(src: &Path, dest: &Path, turn: Turn, scale: f64, centre: Optio
     ids.dedup();
     let turns: Vec<(String, Turn)> = ids.into_iter().map(|id| (id, turn)).collect();
     turn_items(src, dest, &turns, Some(scale), centre)
+}
+
+/// The transform moved by `dx`, `dy` mm.
+fn shift_transform(raw: &str, dx: f64, dy: f64) -> String {
+    if dx == 0.0 && dy == 0.0 {
+        return raw.to_string();
+    }
+    let mut parts: Vec<String> = raw.split_whitespace().map(str::to_string).collect();
+    if parts.len() != 12 {
+        return raw.to_string();
+    }
+    for (i, d) in [(9, dx), (10, dy)] {
+        let v: f64 = parts[i].parse().unwrap_or(0.0);
+        parts[i] = format!("{:.6}", v + d);
+    }
+    parts.join(" ")
+}
+
+/// A plain 3MF (from a CAD program): no Bambu/Orca model settings, so no plates
+/// and OrcaSlicer lays its objects out by itself.
+pub fn is_plain(path: &Path) -> bool {
+    open(path).map(|z| !entry_names(&z).iter().any(|n| n == MODEL_SETTINGS)).unwrap_or(false)
+}
+
+/// The objects of a plain 3MF's build, in order: (id, name).
+fn plain_objects(model: &str) -> Vec<PlateObject> {
+    let object = regex::Regex::new(r#"<object\b[^>]*>"#).unwrap();
+    let attr = |tag: &str, name: &str| regex::Regex::new(&format!(r#"\b{name}="([^"]*)""#)).unwrap().captures(tag).map(|c| c[1].to_string());
+    let names: HashMap<String, String> = object
+        .find_iter(model)
+        .filter_map(|m| Some((attr(m.as_str(), "id")?, attr(m.as_str(), "name").filter(|n| !n.trim().is_empty())?)))
+        .collect();
+    let item = regex::Regex::new(r#"<item\b[^>]*>"#).unwrap();
+    let mut out: Vec<PlateObject> = Vec::new();
+    for m in item.find_iter(model) {
+        let Some(id) = attr(m.as_str(), "objectid") else { continue };
+        if out.iter().any(|o| o.id == id) {
+            continue;
+        }
+        let name = names.get(&id).map(|n| quick_xml::escape::unescape(n).map(|c| c.into_owned()).unwrap_or_else(|_| n.clone())).unwrap_or_else(|| format!("Object {id}"));
+        out.push(PlateObject { id, name });
+    }
+    out
+}
+
+/// Joins the build items of a plain 3MF whose footprints overlap into one
+/// object (with components), in place. A CAD export of a donut with its icing
+/// and sprinkles as separate bodies otherwise gets them laid out side by side
+/// by OrcaSlicer, and kept in place they make it refuse the "G-code conflicts".
+/// Returns how many items were joined.
+pub fn join_touching(path: &Path) -> anyhow::Result<usize> {
+    if !is_plain(path) {
+        return Ok(0);
+    }
+    let model = {
+        let mut zip = open(path)?;
+        read_text(&mut zip, "3D/3dmodel.model").unwrap_or_default()
+    };
+    // Production-extension paths or nested components: leave the file alone.
+    if model.contains("p:path=") {
+        return Ok(0);
+    }
+    let item_re = regex::Regex::new(r#"(?s)<item\b[^>]*?(?:/>|>.*?</item>)"#)?;
+    let attr = |tag: &str, name: &str| regex::Regex::new(&format!(r#"\b{name}="([^"]*)""#)).unwrap().captures(tag).map(|c| c[1].to_string());
+    let items: Vec<(std::ops::Range<usize>, String, Option<String>)> = item_re
+        .find_iter(&model)
+        .filter_map(|m| Some((m.range(), attr(m.as_str(), "objectid")?, attr(m.as_str(), "transform"))))
+        .collect();
+    if items.len() < 2 {
+        return Ok(0);
+    }
+    let ids: Vec<String> = items.iter().map(|i| i.1.clone()).collect();
+    let points = crate::preview::object_points(path, &ids)?;
+    // Only objects that are meshes themselves can become components.
+    let mesh_object = |id: &str| regex::Regex::new(&format!(r#"(?s)<object\b[^>]*\bid="{}"[^>]*>\s*<mesh"#, regex::escape(id))).unwrap().is_match(&model);
+    let boxes: Vec<Option<[f64; 6]>> = items
+        .iter()
+        .map(|(_, id, tf)| {
+            let m: Vec<f64> = tf.as_deref().unwrap_or("1 0 0 0 1 0 0 0 1 0 0 0").split_whitespace().filter_map(|v| v.parse().ok()).collect();
+            if m.len() != 12 || !mesh_object(id) {
+                return None;
+            }
+            let e = extent(&m[..9].try_into().unwrap(), points.get(id)?)?;
+            Some([e[0] + m[9], e[1] + m[10], e[2] + m[11], e[3] + m[9], e[4] + m[10], e[5] + m[11]])
+        })
+        .collect();
+    // Union of items whose footprints overlap.
+    let mut group: Vec<usize> = (0..items.len()).collect();
+    fn root(g: &mut [usize], mut i: usize) -> usize {
+        while g[i] != i {
+            g[i] = g[g[i]];
+            i = g[i];
+        }
+        i
+    }
+    for a in 0..items.len() {
+        for b in a + 1..items.len() {
+            let (Some(p), Some(q)) = (boxes[a], boxes[b]) else { continue };
+            if p[0] < q[3] && q[0] < p[3] && p[1] < q[4] && q[1] < p[4] {
+                let (ra, rb) = (root(&mut group, a), root(&mut group, b));
+                group[rb] = ra;
+            }
+        }
+    }
+    let roots: Vec<usize> = (0..items.len()).map(|i| root(&mut group, i)).collect();
+    let mut next_id = regex::Regex::new(r#"<object\b[^>]*\bid="(\d+)""#)?.captures_iter(&model).filter_map(|c| c[1].parse::<u64>().ok()).max().unwrap_or(0) + 1;
+    let mut new_objects = String::new();
+    // Item index → its replacement text.
+    let mut replace: HashMap<usize, String> = HashMap::new();
+    let mut joined = 0;
+    for r in 0..items.len() {
+        let members: Vec<usize> = (0..items.len()).filter(|i| roots[*i] == r).collect();
+        if members.len() < 2 {
+            continue;
+        }
+        let name = plain_objects(&model).into_iter().find(|o| o.id == items[members[0]].1).map(|o| o.name).unwrap_or_else(|| "Model".into());
+        new_objects.push_str(&format!("  <object id=\"{next_id}\" type=\"model\" name=\"{}\">\n   <components>\n", quick_xml::escape::escape(&name)));
+        for &i in &members {
+            let tf = items[i].2.as_ref().map(|t| format!(" transform=\"{t}\"")).unwrap_or_default();
+            new_objects.push_str(&format!("    <component objectid=\"{}\"{tf}/>\n", items[i].1));
+            replace.insert(i, String::new());
+        }
+        new_objects.push_str("   </components>\n  </object>\n");
+        replace.insert(members[0], format!("<item objectid=\"{next_id}\"/>"));
+        next_id += 1;
+        joined += members.len();
+    }
+    if joined == 0 {
+        return Ok(0);
+    }
+    let mut out = String::with_capacity(model.len() + new_objects.len());
+    let mut at = 0;
+    for (i, (range, _, _)) in items.iter().enumerate() {
+        if let Some(text) = replace.get(&i) {
+            out.push_str(&model[at..range.start]);
+            out.push_str(text);
+            at = range.end;
+        }
+    }
+    out.push_str(&model[at..]);
+    let Some(end) = out.find("</resources>") else { return Ok(0) };
+    out.insert_str(end, &new_objects);
+    let tmp = path.with_extension("joining.3mf");
+    rewrite(path, &tmp, &["3D/3dmodel.model"], |_, _| Ok(out.clone().into_bytes()))?;
+    std::fs::rename(&tmp, path)?;
+    Ok(joined)
+}
+
+/// Copies the file with every build item moved so the whole layout's footprint
+/// is centred on `c`, as the preview shows a plain 3MF.
+pub fn centre_layout(src: &Path, dest: &Path, c: (f64, f64)) -> anyhow::Result<()> {
+    let model = {
+        let mut zip = open(src)?;
+        read_text(&mut zip, "3D/3dmodel.model").unwrap_or_default()
+    };
+    let item = regex::Regex::new(r#"<item\b[^>]*>"#)?;
+    let object_id = regex::Regex::new(r#"\bobjectid="([^"]*)""#)?;
+    let transform = regex::Regex::new(r#"\btransform="([^"]*)""#)?;
+    let tags: Vec<(String, String)> = item
+        .find_iter(&model)
+        .filter_map(|m| Some((object_id.captures(m.as_str())?[1].to_string(), transform.captures(m.as_str()).map(|c| c[1].to_string()).unwrap_or_else(|| "1 0 0 0 1 0 0 0 1 0 0 0".into()))))
+        .collect();
+    let ids: Vec<String> = tags.iter().map(|t| t.0.clone()).collect();
+    let points = crate::preview::object_points(src, &ids)?;
+    let mut e = [f64::MAX, f64::MAX, f64::MIN, f64::MIN];
+    for (id, tf) in &tags {
+        let m: Vec<f64> = tf.split_whitespace().filter_map(|v| v.parse().ok()).collect();
+        let Some(pts) = points.get(id) else { continue };
+        if m.len() != 12 {
+            continue;
+        }
+        if let Some(x) = extent(&m[..9].try_into().unwrap(), pts) {
+            e = [e[0].min(x[0] + m[9]), e[1].min(x[1] + m[10]), e[2].max(x[3] + m[9]), e[3].max(x[4] + m[10])];
+        }
+    }
+    if e[0] > e[2] {
+        std::fs::copy(src, dest)?;
+        return Ok(());
+    }
+    let (dx, dy) = (c.0 - (e[0] + e[2]) / 2.0, c.1 - (e[1] + e[3]) / 2.0);
+    rewrite(src, dest, &["3D/3dmodel.model"], |_, text| {
+        let edited = item.replace_all(&text, |m: &regex::Captures| {
+            let tag = &m[0];
+            match transform.captures(tag) {
+                Some(t) => transform.replace(tag, format!(r#"transform="{}""#, shift_transform(&t[1], dx, dy)).as_str()).into_owned(),
+                None => tag.replacen("<item", &format!(r#"<item transform="1 0 0 0 1 0 0 0 1 {dx:.6} {dy:.6} 0""#), 1),
+            }
+        });
+        Ok(edited.into_owned().into_bytes())
+    })
 }
 
 /// The transform with its translation moved so the footprint's middle is at `c`.
@@ -1012,6 +1227,44 @@ pub mod tests {
         let e = extent(&l, &pts).unwrap();
         assert_eq!((e[2] + v[11], e[5] + v[11]), (0.0, 20.0), "{out}");
         assert_eq!(((e[0] + e[3]) / 2.0 + v[9], (e[1] + e[4]) / 2.0 + v[10]), (105.0, 60.0), "{out}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn joins_overlapping_parts_of_a_plain_3mf() {
+        let dir = std::env::temp_dir().join(format!("as-3mf-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let src = dir.join("a.3mf");
+        let cube = |id: u32, name: &str, o: f32| {
+            let v: String = [[0., 0., 0.], [10., 0., 0.], [10., 10., 0.], [0., 10., 10.]].iter().map(|p: &[f32; 3]| format!(r#"<vertex x="{}" y="{}" z="{}"/>"#, p[0] + o, p[1] + o, p[2])).collect();
+            format!(r#"<object id="{id}" type="model" name="{name}"><mesh><vertices>{v}</vertices><triangles><triangle v1="0" v2="1" v3="2"/><triangle v1="0" v2="2" v3="3"/></triangles></mesh></object>"#)
+        };
+        // Donut and icing overlap; the sprinkle stands 50 mm off.
+        let model = format!(
+            r#"<model><resources>{}{}{}</resources><build><item objectid="2"/><item objectid="3"/><item objectid="4" transform="1 0 0 0 1 0 0 0 1 50 0 0"/></build></model>"#,
+            cube(2, "Donut", 0.0),
+            cube(3, "Icing", 5.0),
+            cube(4, "Sprinkle", 0.0)
+        );
+        make_3mf(&src, &[("3D/3dmodel.model", model.as_bytes())]);
+        assert_eq!(join_touching(&src).unwrap(), 2);
+        let out = entry(&src, "3D/3dmodel.model");
+        assert!(out.contains(r#"<object id="5" type="model" name="Donut">"#), "{out}");
+        assert!(out.contains(r#"<component objectid="2"/>"#) && out.contains(r#"<component objectid="3"/>"#), "{out}");
+        let objects = inspect(&src).unwrap().plates[0].objects.clone();
+        assert_eq!(objects.iter().map(|o| (o.id.as_str(), o.name.as_str())).collect::<Vec<_>>(), [("5", "Donut"), ("4", "Sprinkle")]);
+        // Nothing overlaps any more.
+        assert_eq!(join_touching(&src).unwrap(), 0);
+        // Centred on (128, 128): the layout spans x 0..60, y 0..15.
+        let dest = dir.join("b.3mf");
+        centre_layout(&src, &dest, (128.0, 128.0)).unwrap();
+        let out = entry(&dest, "3D/3dmodel.model");
+        assert!(out.contains(r#"<item transform="1 0 0 0 1 0 0 0 1 98.000000 120.500000 0" objectid="5"/>"#), "{out}");
+        assert!(out.contains(r#"transform="1 0 0 0 1 0 0 0 1 148.000000 120.500000 0""#), "{out}");
+        // Leaving an object out of a plain 3MF drops its build item.
+        keep_plate_objects(&src, &dest, 1, &["4".into()]).unwrap();
+        let out = entry(&dest, "3D/3dmodel.model");
+        assert!(!out.contains(r#"<item objectid="5""#) && out.contains(r#"objectid="4""#), "{out}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

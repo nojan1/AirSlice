@@ -48,7 +48,7 @@ over a VPN or a reverse proxy.
 ## Commands
 
 ```bash
-cd backend && cargo test            # 124 unit tests
+cd backend && cargo test            # 161 unit tests
 cd backend && cargo clippy --all-targets   # keep at zero warnings
 pytest tests/ha                     # integration, needs pytest-homeassistant-custom-component
 cd frontend && npx tsc -b && npm run build
@@ -223,7 +223,7 @@ screenshots).
   Positions packed as u16 over each object's box (`origin` + q·`step`), indices u16 when they fit.
   `meshNormals.ts` makes normals with a 35° crease, as `computeVertexNormals` rounds every edge on shared points.
   T-rex plate: 2 M → 170 k triangles in 5 s, 2 MB before gzip; 6.5 M generated 12 s / 475 MB, 20 M 26 s / 544 MB.
-  Cache files are `preview-v4-…`; bump the version when the format or the simplifying changes. Model XML is streamed out of the zip (`read_model`,
+  Cache files are `preview-v5-…`; bump the version when the format or the simplifying changes. Model XML is streamed out of the zip (`read_model`,
   one attribute pass per vertex/triangle) and only the chosen plate's sub-models are
   read. Meshes over 1.5 M points are merged into a 1200-cell grid as soon as their
   vertices are read (`merge_points`), so triangles map straight onto merged points;
@@ -289,6 +289,20 @@ screenshots).
   `--arrange 1`, so their Z turn can change. A pre-sliced file is sliced again. Nothing
   checks overlaps or height before slicing: Orca's -102 or "Object conflicts … print-by-object" (a tipped object taller than
   the gantry clearance) says so.
+- Moving and arranging (PlatePreview `onMove`, "Move" + "Arrange"/"Centre"): `Turn::dx/dy` (projects, mm after the turn's
+  placement, `turn_items` adds it last) and `MeshTransform::move_x/_y` (one model, from the bed centre; goes through the
+  `mesh-turned` path like a turn, so `--orient 0 --arrange 0`). Every layout object is its own group with `userData.movable`;
+  the drag listens on the holder div while capturing, so a drag on an object never reaches OrbitControls. Arrange is a shelf
+  packing of the turned footprints (GAP 6 mm) centred on the bed, sent as moves. Copies and added models refuse moves (the
+  slicer arranges). The view is framed only when the model changes, not after each move/turn. OrcaSlicer 2.4.2's G-code for a
+  P1S sits ~2 mm lower in Y than the sliced 3MF's placement (donut and cube, 2026-12-16): Orca's own, not ours.
+- Plain 3MFs (CAD exports, no `Metadata/model_settings.config`, `threemf::is_plain`): OrcaSlicer lays their build items out one by
+  one (a SolidCraft donut's icing and sprinkles ended up beside it, "floating cantilever"), and kept in place as separate objects it
+  refuses with -101 "G-code conflicts". `jobs::finish_input` runs `threemf::join_touching` (items whose footprints overlap become
+  one object with `<components>`, in place, logged), the inspection lists the build items as objects (`plain_objects`),
+  `run_slice` centres the layout on the printer's bed (`centre_layout`, before leaving objects out or turning) and slices with
+  `fixed` (`--orient 0 --arrange 0`) when there are no copies/extras/other plates; the preview always centres a plain layout
+  (`Bed::centre`). Leaving out an object of a plain file removes its `<item>` (no plates to edit).
 - Lay on face (PlatePreview `onLayFace`, button in the preview): a tap (< 6 px movement) raycasts `t.models`; meshes carry
   `userData.objectId` (null for a bare mesh), turned groups `userData.turned`. The face normal in world space is aligned to −Z
   (`setFromUnitVectors`) and premultiplied onto the group's quaternion, then read back as Euler "ZYX" → `Turn` / `rotate_x/_y/_z`

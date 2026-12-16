@@ -859,7 +859,8 @@ function SliceOptions({ job, printers, onChange }: { job: Job; printers: Printer
   const [turnPick, setTurnPick] = useState("");
   useEffect(() => setRotations({}), [plate]);
   const plateObjects = insp.plates.find((p) => p.index === plate)?.objects ?? [];
-  const turned = Object.fromEntries(Object.entries(rotations).filter(([id, r]) => isTurned(r) && plateObjects.some((o) => o.id === id) && !excluded.includes(id)));
+  const turned = Object.fromEntries(Object.entries(rotations).filter(([id, r]) => (isTurned(r) || isMoved(r)) && plateObjects.some((o) => o.id === id) && !excluded.includes(id)));
+  const anyMoved = Object.values(turned).some(isMoved);
   const anyTurned = Object.keys(turned).length > 0;
   const objectLabels = labelObjects(plateObjects);
   const [trayProfiles, setTrayProfiles] = useState<TrayFilament[]>([]);
@@ -1136,19 +1137,35 @@ function SliceOptions({ job, printers, onChange }: { job: Job; printers: Printer
         onLayFace={(id, t) => {
           if (mesh) setTransform((v) => ({ ...v, rotate_x: t.x, rotate_y: t.y, rotate_z: t.z, auto_orient: false }));
           else if (id) {
-            setRotations((r) => ({ ...r, [id]: t }));
+            setRotations((r) => ({ ...r, [id]: { ...r[id], ...t } }));
             setTurnPick(id);
           }
         }}
+        // Copies and added models are laid out by the slicer, so moves wouldn't hold.
+        onMove={
+          (mesh ? (transform.copies ?? 1) > 1 : copies > 1 || combining)
+            ? undefined
+            : (moves) => {
+                if (mesh) {
+                  const m = moves[0];
+                  if (m) setTransform((v) => ({ ...v, move_x: m.dx, move_y: m.dy, auto_orient: false }));
+                } else
+                  setRotations((r) => {
+                    const next = { ...r };
+                    for (const m of moves) if (m.id) next[m.id] = { ...next[m.id], dx: m.dx, dy: m.dy };
+                    return next;
+                  });
+              }
+        }
         note={
           mesh
-            ? tr("The slicer decides the final placement and may turn the model to lie flat.")
+            ? (transform.copies ?? 1) > 1 || !!(transform.auto_orient ?? !(transform.rotate_x || transform.rotate_y || transform.rotate_z || transform.move_x || transform.move_y))
+              ? tr("The slicer decides the final placement and may turn the model to lie flat.")
+              : undefined
             : combining
               ? tr("Shows this plate only. Put together with others, the slicer lays out the whole plate again.")
               : copies > 1
-              ? tr("Shown as laid out in the file. The copies are placed when slicing.")
-              : insp.kind === "project" && !sameModel
-                ? tr("Shown as laid out in the file. Slicing for your printer can move things.")
+                ? tr("Shown as laid out in the file. The copies are placed when slicing.")
                 : undefined
         }
       />
@@ -1254,6 +1271,18 @@ function SliceOptions({ job, printers, onChange }: { job: Job; printers: Printer
               picked={turnPick}
               onPick={setTurnPick}
             />
+          )}
+          {anyMoved && (
+            <p className="faint small" style={{ margin: 0 }}>
+              {copies > 1 || combining ? tr("Moves don't apply with copies or added models: the slicer lays out the plate.") : tr("Objects moved on the plate.")}{" "}
+              <button
+                type="button"
+                className="linkish small"
+                onClick={() => setRotations((r) => Object.fromEntries(Object.entries(r).map(([id, t]) => [id, { ...t, dx: 0, dy: 0 }])))}
+              >
+                {tr("Put back")}
+              </button>
+            </p>
           )}
         </div>
       )}
@@ -2041,6 +2070,11 @@ function cleanTransform(t: MeshTransform): MeshTransform {
   if (t.rotate_z && t.rotate_z % 360 !== 0) out.rotate_z = t.rotate_z;
   if (t.rotate_x && t.rotate_x % 360 !== 0) out.rotate_x = t.rotate_x;
   if (t.rotate_y && t.rotate_y % 360 !== 0) out.rotate_y = t.rotate_y;
+  // A move only holds for one model; copies are laid out by the slicer.
+  if ((t.copies ?? 1) <= 1 && (Math.abs(t.move_x ?? 0) > 0.01 || Math.abs(t.move_y ?? 0) > 0.01)) {
+    out.move_x = t.move_x ?? 0;
+    out.move_y = t.move_y ?? 0;
+  }
   if (t.auto_orient !== undefined) out.auto_orient = t.auto_orient;
   return out;
 }
@@ -2066,6 +2100,7 @@ function CopiesStepper({ value, onChange }: { value: number; onChange: (n: numbe
 
 const norm = (d: number) => ((Math.round(d) % 360) + 360) % 360;
 export const isTurned = (t?: Turn) => !!t && (norm(t.x ?? 0) !== 0 || norm(t.y ?? 0) !== 0 || norm(t.z ?? 0) !== 0);
+export const isMoved = (t?: Turn) => !!t && (Math.abs(t.dx ?? 0) > 0.01 || Math.abs(t.dy ?? 0) > 0.01);
 
 /** Degrees with ⟲ / ⟳ 15° steps, a number field and a 90° step. */
 function AngleStepper({ label, value, onChange, left, right }: { label: string; value: number; onChange: (d: number) => void; left: string; right: string }) {
@@ -2141,7 +2176,7 @@ function ObjectRotate({
       {isTurned(turn) && (
         <p className="faint small" style={{ margin: 0 }}>
           {tr("A tipped object is put down flat on the plate where it was. Check that it doesn't touch its neighbours.")}{" "}
-          <button type="button" className="linkish small" onClick={() => onChange({ ...value, [id]: {} })}>
+          <button type="button" className="linkish small" onClick={() => onChange({ ...value, [id]: { dx: turn.dx, dy: turn.dy } })}>
             {tr("Undo turning")}
           </button>
         </p>
@@ -2156,7 +2191,8 @@ function TransformControls({ value, onChange }: { value: MeshTransform; onChange
   const rotate = value.rotate_z ?? 0;
   const tipX = value.rotate_x ?? 0;
   const tipY = value.rotate_y ?? 0;
-  const orient = value.auto_orient ?? (rotate === 0 && tipX === 0 && tipY === 0);
+  const moved = (value.copies ?? 1) <= 1 && (Math.abs(value.move_x ?? 0) > 0.01 || Math.abs(value.move_y ?? 0) > 0.01);
+  const orient = value.auto_orient ?? (rotate === 0 && tipX === 0 && tipY === 0 && !moved);
   const set = (patch: Partial<MeshTransform>) => onChange({ ...value, ...patch });
   return (
     <div className="panel transform">
@@ -2217,6 +2253,14 @@ function TransformControls({ value, onChange }: { value: MeshTransform; onChange
           {tr("Laid on the face you picked in the preview.")}{" "}
           <button type="button" className="linkish small" onClick={() => set({ rotate_x: 0, rotate_y: 0, rotate_z: 0, auto_orient: undefined })}>
             {tr("Undo turning")}
+          </button>
+        </p>
+      )}
+      {moved && (
+        <p className="faint small" style={{ margin: "6px 0 0" }}>
+          {orient ? tr("Moved on the plate, but laying flat automatically lets the slicer place it.") : tr("Moved on the plate.")}{" "}
+          <button type="button" className="linkish small" onClick={() => set({ move_x: 0, move_y: 0 })}>
+            {tr("Put back")}
           </button>
         </p>
       )}
@@ -2336,5 +2380,6 @@ function describeTransform(t: MeshTransform): string {
   if (t.rotate_x && t.rotate_x % 360 !== 0) parts.push(tr("tipped {0}° forward", [norm(t.rotate_x)]));
   if (t.rotate_y && t.rotate_y % 360 !== 0) parts.push(tr("tipped {0}° sideways", [norm(t.rotate_y)]));
   if (t.rotate_z && t.rotate_z % 360 !== 0) parts.push(`rotated ${Math.round(((t.rotate_z % 360) + 360) % 360)}°`);
+  if (Math.abs(t.move_x ?? 0) > 0.01 || Math.abs(t.move_y ?? 0) > 0.01) parts.push(tr("moved"));
   return parts.join(", ");
 }

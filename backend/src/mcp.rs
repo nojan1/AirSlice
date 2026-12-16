@@ -109,7 +109,9 @@ fn tools() -> Value {
                 "rotate_z": {"type": "number", "description": "Meshes only: rotation in degrees around the vertical axis"},
                 "rotate_x": {"type": "number", "description": "Meshes only: tip over around X (front to back), degrees"},
                 "rotate_y": {"type": "number", "description": "Meshes only: tip over around Y (sideways), degrees"},
-                "rotations": {"type": "object", "description": "3MF projects: object id → {x, y, z} degrees (counter-clockwise looking down each axis; x and y tip the object over, z turns it). Each object turns about its own middle and is put down on the plate", "additionalProperties": {"type": "object", "properties": {"x": {"type": "number"}, "y": {"type": "number"}, "z": {"type": "number"}}}},
+                "move_x": {"type": "number", "description": "Meshes only: move from the middle of the bed, mm (+ right)"},
+                "move_y": {"type": "number", "description": "Meshes only: move from the middle of the bed, mm (+ back)"},
+                "rotations": {"type": "object", "description": "3MF projects: object id → {x, y, z} degrees (counter-clockwise looking down each axis; x and y tip the object over, z turns it) and {dx, dy} mm to move it on the plate afterwards. Each object turns about its own middle and is put down on the plate", "additionalProperties": {"type": "object", "properties": {"x": {"type": "number"}, "y": {"type": "number"}, "z": {"type": "number"}, "dx": {"type": "number"}, "dy": {"type": "number"}}}},
                 "objects": {"type": "array", "items": {"type": "string"}, "description": "Object ids on the plate to print; all when omitted"},
                 "tray_ids": {"type": "array", "items": {"type": "integer"}, "description": "One tray per project filament to slice with its filament and colour (-1 = none chosen)"},
                 "tweaks": {"type": "object", "description": "Changes to the settings", "properties": {

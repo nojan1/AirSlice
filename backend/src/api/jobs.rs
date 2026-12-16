@@ -1039,7 +1039,7 @@ pub async fn preview(
         Some((at, len)) if use_sliced => format!("-{at}-{len}"),
         _ => String::new(),
     };
-    let cache = dir.join(format!("preview-v4-{source}-{plate}-{printer_key}{stamp}.json"));
+    let cache = dir.join(format!("preview-v5-{source}-{plate}-{printer_key}{stamp}.json"));
     let bytes = match tokio::fs::read(&cache).await {
         Ok(b) => b,
         Err(_) => {

@@ -353,6 +353,10 @@ pub struct SliceRequest<'a> {
     /// Tipping over around X and Y, degrees (before the turn around Z).
     pub rotate_x: Option<f64>,
     pub rotate_y: Option<f64>,
+    /// A single mesh moved from the middle of the bed, mm.
+    pub moved: Option<(f64, f64)>,
+    /// Keep the file's layout as it is (OrcaSlicer neither arranges nor orients).
+    pub fixed: bool,
     /// Total copies on the plate.
     pub copies: u32,
     /// Other models to arrange on the plate with this one.
@@ -590,7 +594,7 @@ impl Slicer {
         // (bare mesh or project, checked 2026-12-15), so a turned mesh becomes
         // a project first and its build items are turned like a project's objects.
         let mut prepared = false;
-        if mesh && (transform.rotate_x.is_some() || transform.rotate_y.is_some() || transform.rotate_z.is_some()) {
+        if mesh && (transform.rotate_x.is_some() || transform.rotate_y.is_some() || transform.rotate_z.is_some() || transform.moved.is_some()) {
             let prep = req.work_dir.join("mesh-turned");
             reset_dir(&prep).await?;
             let mut args = vec!["--export-3mf".to_string(), "mesh.3mf".into()];
@@ -602,7 +606,8 @@ impl Slicer {
             if run.error.is_some() || !project.exists() {
                 bail!("OrcaSlicer couldn't turn the model: {}", run.error.or_else(|| run.log_tail.last().cloned()).unwrap_or_default());
             }
-            let turn = crate::models::Turn { x: transform.rotate_x.unwrap_or(0.0), y: transform.rotate_y.unwrap_or(0.0), z: transform.rotate_z.unwrap_or(0.0) };
+            let (dx, dy) = transform.moved.unwrap_or_default();
+            let turn = crate::models::Turn { x: transform.rotate_x.unwrap_or(0.0), y: transform.rotate_y.unwrap_or(0.0), z: transform.rotate_z.unwrap_or(0.0), dx, dy };
             let dest = req.work_dir.join("mesh-turned.3mf");
             let (src, d) = (project.clone(), dest.clone());
             let scale = transform.scale.unwrap_or(1.0);
@@ -611,9 +616,8 @@ impl Slicer {
             let single = transform.copies <= 1 && req.extras.is_empty() && !transform.orient;
             let centre = match (single, req.machine) {
                 (true, Some(machine)) => self.profiles().await?.bed(machine).map(|b| {
-                    let x0 = b.shape.iter().map(|p| p[0]).fold(f32::MAX, f32::min);
-                    let y0 = b.shape.iter().map(|p| p[1]).fold(f32::MAX, f32::min);
-                    ((x0 + b.width / 2.0) as f64, (y0 + b.depth / 2.0) as f64)
+                    let (x, y) = b.centre();
+                    (x as f64, y as f64)
                 }),
                 _ => None,
             };
@@ -1065,6 +1069,7 @@ struct Transform {
     rotate_z: Option<f64>,
     rotate_x: Option<f64>,
     rotate_y: Option<f64>,
+    moved: Option<(f64, f64)>,
     copies: u32,
     arrange: bool,
     orient: bool,
@@ -1074,7 +1079,7 @@ struct Transform {
 
 impl Transform {
     fn of(req: &SliceRequest<'_>) -> Self {
-        Self { scale: req.scale, rotate_z: req.rotate_z, rotate_x: req.rotate_x, rotate_y: req.rotate_y, copies: req.copies, arrange: req.arrange, orient: req.orient, fixed: false }
+        Self { scale: req.scale, rotate_z: req.rotate_z, rotate_x: req.rotate_x, rotate_y: req.rotate_y, moved: req.moved, copies: req.copies, arrange: req.arrange, orient: req.orient, fixed: req.fixed && !req.arrange }
     }
 
     /// Size and turn only, to make a mesh ready to go with other models.
@@ -1318,6 +1323,8 @@ mod tests {
             rotate_z: Some(90.0),
             rotate_x: None,
             rotate_y: None,
+            moved: None,
+            fixed: false,
             copies: 3,
             extras: &[],
             merge: &[],

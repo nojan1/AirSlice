@@ -790,6 +790,21 @@ fn chosen_extras(job: &Job, opts: &SliceOptions) -> anyhow::Result<Vec<(PlateExt
 /// Inspect the input file and mark the job ready.
 async fn finish_input(state: &Shared, id: &str, name: String) -> anyhow::Result<()> {
     let path = job_dir(state, id).join(&name);
+    let joined = if name.to_lowercase().ends_with(".3mf") {
+        let p = path.clone();
+        match tokio::task::spawn_blocking(move || threemf::join_touching(&p)).await? {
+            Ok(n) => n,
+            Err(e) => {
+                tracing::warn!(job = %id, "joining touching parts failed: {e:#}");
+                0
+            }
+        }
+    } else {
+        0
+    };
+    if joined > 0 {
+        log(state, id, format!("Joined {joined} overlapping parts into one object")).await;
+    }
     let inspection: Inspection = tokio::task::spawn_blocking(move || threemf::inspect(&path)).await??;
     let summary = match inspection.kind.as_str() {
         "mesh" => "Single mesh — will be auto-arranged on the plate".to_string(),
@@ -848,7 +863,7 @@ pub fn chosen_rotations(inspection: &Inspection, opts: &SliceOptions) -> anyhow:
         }
         let Some(turn) = turn.normalized() else { continue };
         if inspection.kind == "mesh" {
-            bail!("turn a mesh with rotate_x/rotate_y/rotate_z, not per object");
+            bail!("turn or move a mesh with rotate_x/rotate_y/rotate_z/move_x/move_y, not per object");
         }
         if !inspection.plates.iter().any(|p| p.objects.iter().any(|o| &o.id == id)) {
             bail!("object {id} is not in this file");
@@ -1049,8 +1064,8 @@ pub async fn slice(state: &Shared, id: &str, opts: SliceOptions) -> anyhow::Resu
     };
     let objects_note = match rotations.len() {
         0 => objects_note,
-        1 => format!("{objects_note}, one object turned"),
-        n => format!("{objects_note}, {n} objects turned"),
+        1 => format!("{objects_note}, one object turned or moved"),
+        n => format!("{objects_note}, {n} objects turned or moved"),
     };
     let tf_note = match &plan {
         Plan::Printer { transform, .. } if !transform.describe().is_empty() => format!(" ({})", transform.describe()),
@@ -1289,6 +1304,21 @@ async fn run_slice(
     let mut plate = plate;
     let overrides = if matches!(plan, Plan::Presliced) { Vec::new() } else { tweaks.settings() };
     let dir = job_dir(state, id);
+    // A plain 3MF (CAD export) goes in the middle of the bed, as the preview
+    // shows it; OrcaSlicer would lay its objects out one by one.
+    let plain = !matches!(plan, Plan::Presliced) && input.to_string_lossy().to_lowercase().ends_with(".3mf") && threemf::is_plain(input);
+    let placed;
+    let input = if plain {
+        let index = state.slicer.profiles().await?;
+        let bed = index.bed(&printer.machine_profile).unwrap_or_else(|| crate::preview::Bed::for_model(&printer.printer_model));
+        let (x, y) = bed.centre();
+        let (src, dest) = (input.clone(), dir.join("input-placed.3mf"));
+        placed = dest.clone();
+        tokio::task::spawn_blocking(move || threemf::centre_layout(&src, &dest, (x as f64, y as f64))).await??;
+        &placed
+    } else {
+        input
+    };
     // Only some objects: take the others off the plate first.
     let edited;
     let input = match keep {
@@ -1366,6 +1396,9 @@ async fn run_slice(
                     rotate_z: transform.rotation(),
                     rotate_x: transform.tilt_x(),
                     rotate_y: transform.tilt_y(),
+                    moved: transform.moved(),
+                    // A plain 3MF was centred above: keep that layout.
+                    fixed: plain && copies <= 1 && extras.is_empty() && also_plates.is_empty(),
                     copies,
                     extras,
                     merge,

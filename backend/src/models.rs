@@ -724,6 +724,11 @@ pub struct MeshTransform {
     /// Tipping over: rotation around the plate's Y axis (left to right), degrees.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rotate_y: Option<f64>,
+    /// Moved on the plate from the middle of the bed, mm (+X right, +Y back).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub move_x: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub move_y: Option<f64>,
     /// Let the slicer pick the best orientation (default on; turned off
     /// automatically when a rotation is given, since it would undo it).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -749,15 +754,20 @@ impl MeshTransform {
     fn turned(&self) -> bool {
         self.rotation().is_some() || self.tilt_x().is_some() || self.tilt_y().is_some()
     }
+    /// The move on the plate, mm; `None` when it stays in the middle.
+    pub fn moved(&self) -> Option<(f64, f64)> {
+        let (x, y) = (self.move_x.unwrap_or(0.0), self.move_y.unwrap_or(0.0));
+        (x.abs() > 0.01 || y.abs() > 0.01).then_some((x, y))
+    }
     pub fn orient(&self) -> bool {
-        self.auto_orient.unwrap_or(!self.turned())
+        self.auto_orient.unwrap_or(!self.turned() && self.moved().is_none())
     }
     /// Scale or rotation set; only meshes support those.
     pub fn changes_shape(&self) -> bool {
-        self.scale_factor().is_some() || self.turned() || self.auto_orient.is_some()
+        self.scale_factor().is_some() || self.turned() || self.moved().is_some() || self.auto_orient.is_some()
     }
     pub fn is_identity(&self) -> bool {
-        self.scale_factor().is_none() && self.copies() == 1 && !self.turned() && self.auto_orient.is_none()
+        self.scale_factor().is_none() && self.copies() == 1 && !self.turned() && self.moved().is_none() && self.auto_orient.is_none()
     }
     pub fn validate(&self) -> Result<(), String> {
         if let Some(p) = self.scale_percent
@@ -770,6 +780,9 @@ impl MeshTransform {
             }
         if [self.rotate_z, self.rotate_x, self.rotate_y].iter().flatten().any(|r| !r.is_finite()) {
             return Err("rotation must be a number of degrees".into());
+        }
+        if [self.move_x, self.move_y].iter().flatten().any(|m| !m.is_finite() || m.abs() > 2000.0) {
+            return Err("a move must be a number of millimetres".into());
         }
         Ok(())
     }
@@ -791,6 +804,9 @@ impl MeshTransform {
         if let Some(r) = self.rotation() {
             parts.push(format!("rotated {r:.0}°"));
         }
+        if self.moved().is_some() {
+            parts.push("moved".into());
+        }
         parts.join(", ")
     }
 }
@@ -811,6 +827,11 @@ pub struct Turn {
     pub y: f64,
     #[serde(default, skip_serializing_if = "is_zero")]
     pub z: f64,
+    /// Moved on the plate after turning, mm (+X right, +Y back).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub dx: f64,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub dy: f64,
 }
 
 fn is_zero(v: &f64) -> bool {
@@ -830,22 +851,33 @@ impl<'de> Deserialize<'de> for Turn {
                 y: f64,
                 #[serde(default)]
                 z: f64,
+                #[serde(default)]
+                dx: f64,
+                #[serde(default)]
+                dy: f64,
             },
         }
         Ok(match Raw::deserialize(d)? {
             Raw::Z(z) => Turn { z, ..Default::default() },
-            Raw::Axes { x, y, z } => Turn { x, y, z },
+            Raw::Axes { x, y, z, dx, dy } => Turn { x, y, z, dx, dy },
         })
     }
 }
 
 impl Turn {
     pub fn is_finite(&self) -> bool {
-        self.x.is_finite() && self.y.is_finite() && self.z.is_finite()
+        [self.x, self.y, self.z, self.dx, self.dy].iter().all(|v| v.is_finite()) && self.dx.abs() <= 2000.0 && self.dy.abs() <= 2000.0
     }
-    /// Each axis in 0..360, `None` when nothing turns.
+    /// Each axis in 0..360, moves under 0.01 mm dropped; `None` when nothing changes.
     pub fn normalized(&self) -> Option<Turn> {
-        let t = Turn { x: turn_of(Some(self.x)).unwrap_or(0.0), y: turn_of(Some(self.y)).unwrap_or(0.0), z: turn_of(Some(self.z)).unwrap_or(0.0) };
+        let small = |v: f64| if v.abs() > 0.01 { v } else { 0.0 };
+        let t = Turn {
+            x: turn_of(Some(self.x)).unwrap_or(0.0),
+            y: turn_of(Some(self.y)).unwrap_or(0.0),
+            z: turn_of(Some(self.z)).unwrap_or(0.0),
+            dx: small(self.dx),
+            dy: small(self.dy),
+        };
         (t != Turn::default()).then_some(t)
     }
 }
