@@ -611,6 +611,36 @@ export default function PlatePreview({ jobId, plate, printerId, source, colorFor
   const canMove = !!onMove && !!data && (data.kind === "layout" || (layout?.copies.length ?? 0) === 1);
 
   // ---------------------------------------------------------------- UI
+  // Help texts can be closed; a closed one stays closed (kept in this browser).
+  const [closedHints, setClosedHints] = useState<string[]>(() => {
+    try {
+      return JSON.parse(localStorage.getItem("preview-hints-closed") ?? "[]");
+    } catch {
+      return [];
+    }
+  });
+  const [closedNote, setClosedNote] = useState("");
+  const hint = (key: string | null, text: string) => {
+    if (key ? closedHints.includes(key) : closedNote === text) return null;
+    const close = () => {
+      if (!key) return setClosedNote(text);
+      const next = [...closedHints, key];
+      setClosedHints(next);
+      try {
+        localStorage.setItem("preview-hints-closed", JSON.stringify(next));
+      } catch {
+        /* private mode: closed for now only */
+      }
+    };
+    return (
+      <div className="preview-hint">
+        <span>{text}</span>
+        <button type="button" className="preview-hint-close" aria-label={tr("Close")} onClick={close}>
+          ×
+        </button>
+      </div>
+    );
+  };
   const size = placedSize ?? layout?.size;
   const count = data ? (data.kind === "model" ? (layout?.copies.length ?? 1) : new Set(data.objects.map((o) => o.instance)).size) : 0;
 
@@ -619,44 +649,42 @@ export default function PlatePreview({ jobId, plate, printerId, source, colorFor
       <div className="preview-canvas" ref={host} aria-label={tr("3D preview of the build plate. Drag to rotate, pinch to zoom.")}>
         {loading && <div className="preview-msg">{tr("Loading preview…")}</div>}
         {error && !loading && <div className="preview-msg">{tr("Preview not available: {0}", [error])}</div>}
-        {picking && <div className="preview-hint">{tr("Tap the face that should lie on the plate")}</div>}
-        {moving && <div className="preview-hint">{tr("Drag an object to move it. Drag elsewhere to turn the view.")}</div>}
-        {showSupports && (supportsError || (supports && !supports.length) || !supports) && (
-          <div className="preview-hint">
-            {supportsError ? tr("Supports not available: {0}", [supportsError]) : !supports ? tr("Loading supports…") : tr("This print has no supports.")}
-          </div>
-        )}
-        {data && !error && (
-          <div className="preview-tools">
-            {source === "sliced" && (
-              <button type="button" className="btn small" aria-pressed={showSupports} onClick={() => setShowSupports((v) => !v)}>
-                {tr("Supports")}
-              </button>
-            )}
-            {onLayFace && !moving && (
-              <button type="button" className="btn small" aria-pressed={picking} onClick={() => (setMoving(false), setPicking((p) => !p))}>
-                {picking ? tr("Cancel") : tr("Lay on face")}
-              </button>
-            )}
-            {canMove && (
-              <button type="button" className="btn small" aria-pressed={moving} onClick={() => (setPicking(false), setMoving((m) => !m))}>
-                {moving ? tr("Done") : tr("Move")}
-              </button>
-            )}
-            {canMove && moving && (
-              <button type="button" className="btn small" onClick={arrange}>
-                {data.kind === "model" ? tr("Centre") : tr("Arrange")}
-              </button>
-            )}
-            <button type="button" className="btn small" onClick={() => three.current?.fit(true)}>
-              {tr("Top")}
-            </button>
-            <button type="button" className="btn small" onClick={() => three.current?.fit(false)}>
-              {tr("Reset")}
-            </button>
-          </div>
-        )}
+        {picking && hint("lay-face", tr("Tap the face that should lie on the plate"))}
+        {moving && hint("move", tr("Drag an object to move it. Drag elsewhere to turn the view."))}
+        {showSupports &&
+          (supportsError || (supports && !supports.length) || !supports) &&
+          hint(null, supportsError ? tr("Supports not available: {0}", [supportsError]) : !supports ? tr("Loading supports…") : tr("This print has no supports."))}
       </div>
+      {data && !error && (
+        <div className="preview-tools">
+          {source === "sliced" && (
+            <button type="button" className="btn small" aria-pressed={showSupports} onClick={() => setShowSupports((v) => !v)}>
+              {tr("Supports")}
+            </button>
+          )}
+          {onLayFace && (
+            <button type="button" className="btn small" aria-pressed={picking} onClick={() => (setMoving(false), setPicking((p) => !p))}>
+              {picking ? tr("Cancel") : tr("Lay on face")}
+            </button>
+          )}
+          {canMove && (
+            <button type="button" className="btn small" aria-pressed={moving} onClick={() => (setPicking(false), setMoving((m) => !m))}>
+              {moving ? tr("Done") : tr("Move")}
+            </button>
+          )}
+          {canMove && (
+            <button type="button" className="btn small" onClick={arrange}>
+              {data.kind === "model" ? tr("Centre") : tr("Arrange")}
+            </button>
+          )}
+          <button type="button" className="btn small" onClick={() => three.current?.fit(true)}>
+            {tr("Top")}
+          </button>
+          <button type="button" className="btn small" onClick={() => three.current?.fit(false)}>
+            {tr("Reset")}
+          </button>
+        </div>
+      )}
       {data && size && (
         <figcaption className="preview-caption">
           <span className="num">
