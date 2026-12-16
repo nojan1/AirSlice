@@ -834,10 +834,13 @@ pub fn project_preview(path: &Path, plate: u32, fallback_bed: Bed) -> anyhow::Re
                 bed = b;
             }
         }
-    let model_settings = read_zip_text(&mut zip, "Metadata/model_settings.config");
-    // A plain 3MF (CAD export) is centred on the bed, as slicing does.
-    let plain = model_settings.is_none();
-    let settings = model_settings.map(|t| parse_settings(&t)).unwrap_or_default();
+    // A plain 3MF (CAD export) is centred on the bed, as slicing does; its
+    // parts' colours may have become slots (`threemf::prepare_plain`).
+    let plain = zip.index_for_name("Metadata/project_settings.config").is_none();
+    if plain && colors.is_empty() {
+        colors = read_zip_text(&mut zip, "Metadata/airslice_colours.json").and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+    }
+    let settings = read_zip_text(&mut zip, "Metadata/model_settings.config").map(|t| parse_settings(&t)).unwrap_or_default();
 
     let root = read_zip_model(&mut zip, "3D/3dmodel.model")?.ok_or_else(|| anyhow!("the 3MF has no 3D model"))?;
     let mut files: HashMap<String, ModelFile> = HashMap::new();

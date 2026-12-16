@@ -222,6 +222,13 @@ pub fn inspect(path: &Path) -> anyhow::Result<Inspection> {
                 .collect();
             set_plate_filaments(&mut zip, &names, &mut out, &v);
         }
+    // A plain 3MF whose part colours became slots (`prepare_plain`).
+    if out.filaments.is_empty()
+        && out.kind == "project"
+        && let Some(colours) = read_text(&mut zip, PLAIN_COLOURS).and_then(|t| serde_json::from_str::<Vec<String>>(&t).ok())
+    {
+        out.filaments = colours.into_iter().map(|color| FilamentInfo { kind: "PLA".into(), color }).collect();
+    }
     Ok(out)
 }
 
@@ -564,10 +571,131 @@ fn shift_transform(raw: &str, dx: f64, dy: f64) -> String {
     parts.join(" ")
 }
 
-/// A plain 3MF (from a CAD program): no Bambu/Orca model settings, so no plates
-/// and OrcaSlicer lays its objects out by itself.
+/// A plain 3MF (from a CAD program): no Bambu/Orca project settings, so no plates
+/// and OrcaSlicer lays its objects out by itself. (`prepare_plain` may have given
+/// it model settings for the colours of its parts; it is still plain.)
 pub fn is_plain(path: &Path) -> bool {
-    open(path).map(|z| !entry_names(&z).iter().any(|n| n == MODEL_SETTINGS)).unwrap_or(false)
+    open(path).is_ok_and(|z| z.index_for_name(PROJECT_SETTINGS).is_none() && (z.index_for_name(MODEL_SETTINGS).is_none() || z.index_for_name(PLAIN_COLOURS).is_some()))
+}
+
+/// Where `prepare_plain` keeps the colour of each filament slot it made.
+const PLAIN_COLOURS: &str = "Metadata/airslice_colours.json";
+
+/// The filament slots `prepare_plain` gave a plain 3MF, as `#RRGGBB`.
+pub fn plain_colours(path: &Path) -> Vec<String> {
+    open(path).ok().and_then(|mut z| read_text(&mut z, PLAIN_COLOURS)).and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+}
+
+/// Gets a plain 3MF ready, in place: joins overlapping parts into one object
+/// and gives each colour of its parts a filament slot. Returns (parts joined,
+/// filament slots made).
+pub fn prepare_plain(path: &Path) -> anyhow::Result<(usize, usize)> {
+    if !is_plain(path) {
+        return Ok((0, 0));
+    }
+    let joined = join_touching(path)?;
+    Ok((joined, colour_slots(path)?))
+}
+
+/// A plain 3MF colours its objects with `<basematerials>` (`pid`/`pindex`),
+/// which OrcaSlicer 2.4.2 ignores: it prints everything with the first
+/// filament (checked 2026-12-16). A part's `extruder` in Bambu-style model
+/// settings does work, so each colour becomes a slot there, in order of first
+/// use. Leaves files with model settings, or with fewer than two colours, alone.
+fn colour_slots(path: &Path) -> anyhow::Result<usize> {
+    let (model, has_settings) = {
+        let mut zip = open(path)?;
+        (read_text(&mut zip, "3D/3dmodel.model").unwrap_or_default(), zip.index_for_name(MODEL_SETTINGS).is_some())
+    };
+    if has_settings {
+        return Ok(0);
+    }
+    let attr = |tag: &str, name: &str| regex::Regex::new(&format!(r#"\b{name}="([^"]*)""#)).unwrap().captures(tag).map(|c| c[1].to_string());
+    // basematerials id → colours
+    let mut materials: HashMap<String, Vec<String>> = HashMap::new();
+    let base = regex::Regex::new(r#"<(?:\w+:)?base\b[^>]*>"#)?;
+    for g in regex::Regex::new(r#"(?s)<(?:\w+:)?basematerials\b([^>]*)>(.*?)</(?:\w+:)?basematerials>"#)?.captures_iter(&model) {
+        let Some(id) = attr(&g[1], "id") else { continue };
+        let colours = base
+            .find_iter(&g[2])
+            .map(|b| attr(b.as_str(), "displaycolor").map(|c| c.chars().take(7).collect::<String>().to_uppercase()).unwrap_or_default())
+            .collect();
+        materials.insert(id, colours);
+    }
+    if materials.is_empty() {
+        return Ok(0);
+    }
+    struct Obj {
+        name: Option<String>,
+        colour: Option<String>,
+        components: Vec<String>,
+    }
+    let mut objects: HashMap<String, Obj> = HashMap::new();
+    let object_re = regex::Regex::new(r#"(?s)<object\b([^>]*?)(?:/>|>(.*?)</object>)"#)?;
+    for o in object_re.captures_iter(&model) {
+        let Some(id) = attr(&o[1], "id") else { continue };
+        let colour = attr(&o[1], "pid")
+            .zip(attr(&o[1], "pindex").and_then(|i| i.parse::<usize>().ok()))
+            .and_then(|(pid, i)| materials.get(&pid)?.get(i).cloned())
+            .filter(|c| c.len() == 7);
+        let components = o.get(2).map(|b| regex::Regex::new(r#"<component\b[^>]*>"#).unwrap().find_iter(b.as_str()).filter_map(|c| attr(c.as_str(), "objectid")).collect()).unwrap_or_default();
+        objects.insert(id, Obj { name: attr(&o[1], "name"), colour, components });
+    }
+    let items: Vec<String> = plain_objects(&model).into_iter().map(|o| o.id).collect();
+    let mut slots: Vec<String> = Vec::new();
+    let mut slot = |c: &Option<String>| -> u32 {
+        let Some(c) = c else { return 1 };
+        let i = slots.iter().position(|s| s == c).unwrap_or_else(|| {
+            slots.push(c.clone());
+            slots.len() - 1
+        });
+        i as u32 + 1
+    };
+    let esc = |t: &str| quick_xml::escape::escape(t).into_owned();
+    let mut xml = String::from("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<config>\n");
+    for id in &items {
+        let Some(o) = objects.get(id) else { continue };
+        let name = o.name.clone().unwrap_or_else(|| format!("Object {id}"));
+        if o.components.is_empty() {
+            let e = slot(&o.colour);
+            xml.push_str(&format!("  <object id=\"{id}\">\n    <metadata key=\"name\" value=\"{}\"/>\n    <metadata key=\"extruder\" value=\"{e}\"/>\n  </object>\n", esc(&name)));
+            continue;
+        }
+        let parts: Vec<(String, String, u32)> = o
+            .components
+            .iter()
+            .map(|c| {
+                let part = objects.get(c);
+                let colour = part.and_then(|p| p.colour.clone()).or_else(|| o.colour.clone());
+                (c.clone(), part.and_then(|p| p.name.clone()).unwrap_or_else(|| name.clone()), slot(&colour))
+            })
+            .collect();
+        xml.push_str(&format!("  <object id=\"{id}\">\n    <metadata key=\"name\" value=\"{}\"/>\n    <metadata key=\"extruder\" value=\"{}\"/>\n", esc(&name), parts.first().map(|p| p.2).unwrap_or(1)));
+        for (pid, pname, e) in parts {
+            xml.push_str(&format!("    <part id=\"{pid}\" subtype=\"normal_part\">\n      <metadata key=\"name\" value=\"{}\"/>\n      <metadata key=\"extruder\" value=\"{e}\"/>\n    </part>\n", esc(&pname)));
+        }
+        xml.push_str("  </object>\n");
+    }
+    xml.push_str("</config>\n");
+    if slots.len() < 2 {
+        return Ok(0);
+    }
+    let tmp = path.with_extension("colours.3mf");
+    {
+        let mut zip = open(path)?;
+        let mut w = zip::ZipWriter::new(std::fs::File::create(&tmp)?);
+        for i in 0..zip.len() {
+            w.raw_copy_file(zip.by_index_raw(i)?)?;
+        }
+        let opts = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+        w.start_file(MODEL_SETTINGS, opts)?;
+        std::io::Write::write_all(&mut w, xml.as_bytes())?;
+        w.start_file(PLAIN_COLOURS, opts)?;
+        std::io::Write::write_all(&mut w, serde_json::to_string(&slots)?.as_bytes())?;
+        w.finish()?;
+    }
+    std::fs::rename(&tmp, path)?;
+    Ok(slots.len())
 }
 
 /// The objects of a plain 3MF's build, in order: (id, name).
@@ -596,7 +724,7 @@ fn plain_objects(model: &str) -> Vec<PlateObject> {
 /// and sprinkles as separate bodies otherwise gets them laid out side by side
 /// by OrcaSlicer, and kept in place they make it refuse the "G-code conflicts".
 /// Returns how many items were joined.
-pub fn join_touching(path: &Path) -> anyhow::Result<usize> {
+fn join_touching(path: &Path) -> anyhow::Result<usize> {
     if !is_plain(path) {
         return Ok(0);
     }
@@ -1247,14 +1375,15 @@ pub mod tests {
             cube(4, "Sprinkle", 0.0)
         );
         make_3mf(&src, &[("3D/3dmodel.model", model.as_bytes())]);
-        assert_eq!(join_touching(&src).unwrap(), 2);
+        assert_eq!(prepare_plain(&src).unwrap(), (2, 0));
         let out = entry(&src, "3D/3dmodel.model");
         assert!(out.contains(r#"<object id="5" type="model" name="Donut">"#), "{out}");
         assert!(out.contains(r#"<component objectid="2"/>"#) && out.contains(r#"<component objectid="3"/>"#), "{out}");
         let objects = inspect(&src).unwrap().plates[0].objects.clone();
+        assert!(inspect(&src).unwrap().filaments.is_empty());
         assert_eq!(objects.iter().map(|o| (o.id.as_str(), o.name.as_str())).collect::<Vec<_>>(), [("5", "Donut"), ("4", "Sprinkle")]);
         // Nothing overlaps any more.
-        assert_eq!(join_touching(&src).unwrap(), 0);
+        assert_eq!(prepare_plain(&src).unwrap(), (0, 0));
         // Centred on (128, 128): the layout spans x 0..60, y 0..15.
         let dest = dir.join("b.3mf");
         centre_layout(&src, &dest, (128.0, 128.0)).unwrap();
@@ -1265,6 +1394,23 @@ pub mod tests {
         keep_plate_objects(&src, &dest, 1, &["4".into()]).unwrap();
         let out = entry(&dest, "3D/3dmodel.model");
         assert!(!out.contains(r#"<item objectid="5""#) && out.contains(r#"objectid="4""#), "{out}");
+        // Colours of the parts (basematerials) become filament slots.
+        let coloured = dir.join("c.3mf");
+        let model = format!(
+            r##"<model><resources><basematerials id="1"><base name="Dough" displaycolor="#D9A066FF"/><base name="Icing" displaycolor="#F27BB0"/></basematerials>{}{}{}</resources><build><item objectid="2"/><item objectid="3"/><item objectid="4" transform="1 0 0 0 1 0 0 0 1 50 0 0"/></build></model>"##,
+            cube(2, "Donut", 0.0).replace(r#"name="Donut""#, r#"name="Donut" pid="1" pindex="0""#),
+            cube(3, "Icing", 5.0).replace(r#"name="Icing""#, r#"name="Icing" pid="1" pindex="1""#),
+            cube(4, "Sprinkle", 0.0).replace(r#"name="Sprinkle""#, r#"name="Sprinkle" pid="1" pindex="1""#)
+        );
+        make_3mf(&coloured, &[("3D/3dmodel.model", model.as_bytes())]);
+        assert_eq!(prepare_plain(&coloured).unwrap(), (2, 2));
+        let settings = entry(&coloured, super::MODEL_SETTINGS);
+        assert!(settings.contains(r#"<part id="3" subtype="normal_part">"#) && settings.contains(r#"<metadata key="extruder" value="2"/>"#), "{settings}");
+        let i = inspect(&coloured).unwrap();
+        assert_eq!(i.filaments.iter().map(|f| f.color.as_str()).collect::<Vec<_>>(), ["#D9A066", "#F27BB0"]);
+        assert_eq!(i.plates[0].objects.len(), 2);
+        assert!(is_plain(&coloured));
+        assert_eq!(prepare_plain(&coloured).unwrap(), (0, 0));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

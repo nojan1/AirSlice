@@ -260,8 +260,20 @@ pub async fn recover(state: &Shared) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Plain 3MFs uploaded before overlapping parts were joined at upload: join
-/// them now and list their objects, so moving and arranging know them.
+/// What `prepare_plain` did, for the job log.
+fn plain_notes((joined, slots): (usize, usize)) -> Vec<String> {
+    let mut out = Vec::new();
+    if joined > 0 {
+        out.push(format!("Joined {joined} overlapping parts into one object"));
+    }
+    if slots > 0 {
+        out.push(format!("The parts' {slots} colours became filament slots"));
+    }
+    out
+}
+
+/// Plain 3MFs uploaded before they were got ready at upload (parts joined,
+/// colours as slots): do it now, so moving, arranging and colours work.
 async fn upgrade_plain_jobs(state: Shared) {
     let jobs: Vec<(String, std::path::PathBuf)> = state
         .store
@@ -269,16 +281,16 @@ async fn upgrade_plain_jobs(state: Shared) {
             d.jobs
                 .iter()
                 .filter(|j| !j.files_removed && !j.state.in_use())
-                .filter(|j| j.inspection.as_ref().is_some_and(|i| i.kind == "project" && i.plates.len() == 1 && i.plates[0].objects.is_empty()))
+                .filter(|j| j.inspection.as_ref().is_some_and(|i| i.kind == "project" && i.plates.len() == 1 && i.filaments.is_empty()))
                 .filter_map(|j| j.input_file.as_ref().filter(|f| f.to_lowercase().ends_with(".3mf")).map(|f| (j.id.clone(), job_dir(&state, &j.id).join(f))))
                 .collect()
         })
         .await;
     for (id, path) in jobs {
         let dir = job_dir(&state, &id);
-        let looked = tokio::task::spawn_blocking(move || -> anyhow::Result<(usize, Inspection)> {
-            let joined = threemf::join_touching(&path)?;
-            Ok((joined, threemf::inspect(&path)?))
+        let looked = tokio::task::spawn_blocking(move || -> anyhow::Result<((usize, usize), Inspection)> {
+            let done = threemf::prepare_plain(&path)?;
+            Ok((done, threemf::inspect(&path)?))
         })
         .await;
         let (joined, inspection) = match looked {
@@ -289,7 +301,8 @@ async fn upgrade_plain_jobs(state: Shared) {
             }
             Err(_) => continue,
         };
-        if inspection.plates.first().is_none_or(|p| p.objects.is_empty()) {
+        let same = serde_json::to_value(&inspection).ok();
+        if joined == (0, 0) && state.store.read(|d| d.jobs.iter().any(|j| j.id == id && serde_json::to_value(&j.inspection).ok() == same)).await {
             continue;
         }
         // The input changed under the same name: drop its cached previews.
@@ -301,8 +314,8 @@ async fn upgrade_plain_jobs(state: Shared) {
             }
         }
         let _ = update_job(&state, &id, |j| {
-            if joined > 0 {
-                j.push_log(format!("Joined {joined} overlapping parts into one object"));
+            for line in plain_notes(joined) {
+                j.push_log(line);
             }
             j.inspection = Some(inspection);
         })
@@ -843,18 +856,18 @@ async fn finish_input(state: &Shared, id: &str, name: String) -> anyhow::Result<
     let path = job_dir(state, id).join(&name);
     let joined = if name.to_lowercase().ends_with(".3mf") {
         let p = path.clone();
-        match tokio::task::spawn_blocking(move || threemf::join_touching(&p)).await? {
+        match tokio::task::spawn_blocking(move || threemf::prepare_plain(&p)).await? {
             Ok(n) => n,
             Err(e) => {
-                tracing::warn!(job = %id, "joining touching parts failed: {e:#}");
-                0
+                tracing::warn!(job = %id, "getting a plain 3MF ready failed: {e:#}");
+                (0, 0)
             }
         }
     } else {
-        0
+        (0, 0)
     };
-    if joined > 0 {
-        log(state, id, format!("Joined {joined} overlapping parts into one object")).await;
+    for line in plain_notes(joined) {
+        log(state, id, line).await;
     }
     let inspection: Inspection = tokio::task::spawn_blocking(move || threemf::inspect(&path)).await??;
     let summary = match inspection.kind.as_str() {
@@ -1369,7 +1382,7 @@ async fn run_slice(
             // Files uploaded before parts were joined at upload get it here.
             let joined = src.with_file_name("input-joined.3mf");
             std::fs::copy(&src, &joined)?;
-            threemf::join_touching(&joined)?;
+            threemf::prepare_plain(&joined)?;
             threemf::centre_layout(&joined, &dest, (x as f64, y as f64))
         })
         .await??;
@@ -1427,9 +1440,17 @@ async fn run_slice(
                 Plan::Project { copies } => (MeshTransform::default(), *copies),
                 Plan::Presliced => (MeshTransform::default(), 1),
             };
-            // Meshes without a chosen tray slice with one default filament.
+            // Meshes without a chosen tray slice with one default filament; a plain
+            // 3MF with coloured parts with one per colour.
             let filaments: Vec<SliceFilament> = match (filaments.is_empty(), default_filament) {
-                (true, Some(profile)) => vec![SliceFilament { profile, color: None }],
+                (true, Some(profile)) => {
+                    let colours = if input.to_string_lossy().to_lowercase().ends_with(".3mf") { threemf::plain_colours(input) } else { Vec::new() };
+                    if colours.is_empty() {
+                        vec![SliceFilament { profile, color: None }]
+                    } else {
+                        colours.into_iter().map(|c| SliceFilament { profile: profile.clone(), color: Some(c) }).collect()
+                    }
+                }
                 _ => filaments.to_vec(),
             };
             let started = std::time::Instant::now();

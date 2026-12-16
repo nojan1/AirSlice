@@ -303,7 +303,13 @@ screenshots).
   `run_slice` centres the layout on the printer's bed (`centre_layout`, before leaving objects out or turning) and slices with
   `fixed` (`--orient 0 --arrange 0`) when there are no copies/extras/other plates; the preview always centres a plain layout
   (`Bed::centre`). Leaving out an object of a plain file removes its `<item>` (no plates to edit).
-  Jobs from before (no objects listed) are joined and inspected again at start (`recover` → `upgrade_plain_jobs`, which also
+  Part colours: OrcaSlicer 2.4.2 ignores `<basematerials>` (`pid`/`pindex`) and prints all in filament 1, but a part's
+  `extruder` in Bambu-style `Metadata/model_settings.config` (object → `<part id=component objectid>`, no `<plate>`) works and
+  keeps the placement. `prepare_plain` = `join_touching` + `colour_slots` (≥ 2 colours → that model_settings, slot colours in
+  `Metadata/airslice_colours.json`; `is_plain` = no project settings and no model settings but ours). The inspection lists
+  them as PLA filaments, so trays match like a project; without trays `run_slice` loads the default filament once per colour.
+  SolidCraft donut: 3 slots, 41/38/13 tool changes, 1 h 53 → 3 h 43 with the swaps (2026-12-16).
+  Jobs from before (no filaments listed) get `prepare_plain` and a new inspection at start (`recover` → `upgrade_plain_jobs`, which also
   drops their `-input-` preview caches); the page offers no Move/Lay on face for a project whose objects it doesn't know.
 - Lay on face (PlatePreview `onLayFace`, button in the preview): a tap (< 6 px movement) raycasts `t.models`; meshes carry
   `userData.objectId` (null for a bare mesh), turned groups `userData.turned`. The face normal in world space is aligned to −Z
