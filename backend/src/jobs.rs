@@ -1314,7 +1314,14 @@ async fn run_slice(
         let (x, y) = bed.centre();
         let (src, dest) = (input.clone(), dir.join("input-placed.3mf"));
         placed = dest.clone();
-        tokio::task::spawn_blocking(move || threemf::centre_layout(&src, &dest, (x as f64, y as f64))).await??;
+        tokio::task::spawn_blocking(move || {
+            // Files uploaded before parts were joined at upload get it here.
+            let joined = src.with_file_name("input-joined.3mf");
+            std::fs::copy(&src, &joined)?;
+            threemf::join_touching(&joined)?;
+            threemf::centre_layout(&joined, &dest, (x as f64, y as f64))
+        })
+        .await??;
         &placed
     } else {
         input
