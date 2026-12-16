@@ -594,7 +594,6 @@ impl Slicer {
             let prep = req.work_dir.join("mesh-turned");
             reset_dir(&prep).await?;
             let mut args = vec!["--export-3mf".to_string(), "mesh.3mf".into()];
-            args.extend(Transform { scale: transform.scale, orient: transform.orient, arrange: true, copies: 1, ..Transform::default() }.args());
             args.extend(profile_args.iter().cloned());
             args.extend(["--allow-newer-file".into(), "--outputdir".into(), prep.to_string_lossy().into_owned()]);
             args.push(input.to_string_lossy().into_owned());
@@ -606,11 +605,23 @@ impl Slicer {
             let turn = crate::models::Turn { x: transform.rotate_x.unwrap_or(0.0), y: transform.rotate_y.unwrap_or(0.0), z: transform.rotate_z.unwrap_or(0.0) };
             let dest = req.work_dir.join("mesh-turned.3mf");
             let (src, d) = (project.clone(), dest.clone());
-            tokio::task::spawn_blocking(move || crate::threemf::rotate_all(&src, &d, turn)).await??;
+            let scale = transform.scale.unwrap_or(1.0);
+            // One model goes in the middle of the bed: OrcaSlicer's arrange also turns it
+            // around Z for a better fit (seen 2026-12-16), so the slice wouldn't match the preview.
+            let single = transform.copies <= 1 && req.extras.is_empty() && !transform.orient;
+            let centre = match (single, req.machine) {
+                (true, Some(machine)) => self.profiles().await?.bed(machine).map(|b| {
+                    let x0 = b.shape.iter().map(|p| p[0]).fold(f32::MAX, f32::min);
+                    let y0 = b.shape.iter().map(|p| p[1]).fold(f32::MAX, f32::min);
+                    ((x0 + b.width / 2.0) as f64, (y0 + b.depth / 2.0) as f64)
+                }),
+                _ => None,
+            };
+            tokio::task::spawn_blocking(move || crate::threemf::rotate_all(&src, &d, turn, scale, centre)).await??;
             input = dest;
             prepared = true;
-            // Placed again after turning; laying flat now would undo the turn.
-            transform = Transform { copies: transform.copies, arrange: true, ..Transform::default() };
+            // Laying flat only when asked for anyway: it undoes the turn.
+            transform = Transform { copies: transform.copies, arrange: centre.is_none(), fixed: centre.is_some(), orient: transform.orient, ..Transform::default() };
         }
         let mut plate = req.plate;
         let mut inputs: Vec<String> = Vec::new();
@@ -1057,11 +1068,13 @@ struct Transform {
     copies: u32,
     arrange: bool,
     orient: bool,
+    /// Placed by AirSlice: tell OrcaSlicer not to arrange or orient.
+    fixed: bool,
 }
 
 impl Transform {
     fn of(req: &SliceRequest<'_>) -> Self {
-        Self { scale: req.scale, rotate_z: req.rotate_z, rotate_x: req.rotate_x, rotate_y: req.rotate_y, copies: req.copies, arrange: req.arrange, orient: req.orient }
+        Self { scale: req.scale, rotate_z: req.rotate_z, rotate_x: req.rotate_x, rotate_y: req.rotate_y, copies: req.copies, arrange: req.arrange, orient: req.orient, fixed: false }
     }
 
     /// Size and turn only, to make a mesh ready to go with other models.
@@ -1095,6 +1108,8 @@ impl Transform {
         if self.arrange {
             args.extend(["--orient".to_string(), if self.orient { "1" } else { "0" }.to_string()]);
             args.extend(["--arrange".to_string(), "1".to_string()]);
+        } else if self.fixed {
+            args.extend(["--orient".to_string(), "0".to_string(), "--arrange".to_string(), "0".to_string()]);
         }
         args
     }

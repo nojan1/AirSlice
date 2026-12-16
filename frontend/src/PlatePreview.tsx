@@ -301,9 +301,17 @@ export default function PlatePreview({ jobId, plate, printerId, source, colorFor
     const turn: Turn = { x: transform?.rotate_x ?? 0, y: transform?.rotate_y ?? 0, z: rot };
     const n = Math.max(1, transform?.copies ?? 1);
     const [x0, y0, z0, x1, y1, z1] = data.bounds;
-    const box = new THREE.Box3(new THREE.Vector3(x0, y0, z0), new THREE.Vector3(x1, y1, z1)).applyMatrix4(
-      new THREE.Matrix4().makeRotationFromEuler(eulerOf(turn)).multiply(new THREE.Matrix4().makeScale(s, s, s)),
-    );
+    // Turning a box makes a bigger box; measure the turned points instead.
+    const m = new THREE.Matrix4().makeRotationFromEuler(eulerOf(turn)).multiply(new THREE.Matrix4().makeScale(s, s, s));
+    const box = new THREE.Box3();
+    if (turn.x || turn.y || turn.z) {
+      const p = new THREE.Vector3();
+      for (const g of geometries) {
+        const pos = g.attributes.position;
+        for (let i = 0; i < pos.count; i++) box.expandByPoint(p.fromBufferAttribute(pos, i).applyMatrix4(m));
+      }
+    }
+    if (box.isEmpty()) box.set(new THREE.Vector3(x0, y0, z0), new THREE.Vector3(x1, y1, z1)).applyMatrix4(m);
     const sz = box.getSize(new THREE.Vector3());
     const [w, d, h] = [sz.x, sz.y, sz.z];
     const cols = Math.ceil(Math.sqrt(n));
@@ -321,7 +329,7 @@ export default function PlatePreview({ jobId, plate, printerId, source, colorFor
     }
     const fits = ext[0] <= data.bed.width && ext[1] <= data.bed.depth && h <= data.bed.height;
     return { copies, size: [w, d, h], extent: ext, fits, s, rot, turn };
-  }, [data, transform?.scale_percent, transform?.rotate_z, transform?.rotate_x, transform?.rotate_y, transform?.copies]);
+  }, [data, geometries, transform?.scale_percent, transform?.rotate_z, transform?.rotate_x, transform?.rotate_y, transform?.copies]);
 
   useEffect(() => {
     const t = three.current;

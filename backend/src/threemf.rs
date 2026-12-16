@@ -467,6 +467,12 @@ pub fn keep_plate_objects(src: &Path, dest: &Path, plate: u32, keep: &[String]) 
 /// and its lowest point at the same height, so a tipped object lies on the
 /// plate again. Without points (no mesh found) it turns about its origin.
 pub fn rotate_objects(src: &Path, dest: &Path, turns: &[(String, Turn)]) -> anyhow::Result<()> {
+    turn_items(src, dest, turns, None, None)
+}
+
+/// `rotate_objects`, optionally starting each item from `scale` × identity
+/// instead of its own orientation.
+fn turn_items(src: &Path, dest: &Path, turns: &[(String, Turn)], scale: Option<f64>, centre: Option<(f64, f64)>) -> anyhow::Result<()> {
     let ids: Vec<String> = turns.iter().map(|(id, _)| id.clone()).collect();
     let points = crate::preview::object_points(src, &ids)?;
     let item = regex::Regex::new(r#"<item\b[^>]*>"#)?;
@@ -480,7 +486,16 @@ pub fn rotate_objects(src: &Path, dest: &Path, turns: &[(String, Turn)]) -> anyh
             };
             let current = transform.captures(tag).map(|c| c[1].to_string());
             let pts = points.get(id).map(Vec::as_slice).unwrap_or(&[]);
-            let turned = turn_transform(current.as_deref().unwrap_or("1 0 0 0 1 0 0 0 1 0 0 0"), turn, pts);
+            let mut raw = current.clone().unwrap_or_else(|| "1 0 0 0 1 0 0 0 1 0 0 0".into());
+            if let Some(s) = scale {
+                // Keep the translation, drop the orientation.
+                let t: Vec<&str> = raw.split_whitespace().skip(9).collect();
+                raw = format!("{s} 0 0 0 {s} 0 0 0 {s} {}", if t.len() == 3 { t.join(" ") } else { "0 0 0".into() });
+            }
+            let mut turned = turn_transform(&raw, turn, pts);
+            if let Some(c) = centre {
+                turned = centre_footprint(&turned, pts, c);
+            }
             match current {
                 Some(_) => transform.replace(tag, format!(r#"transform="{turned}""#).as_str()).into_owned(),
                 None => tag.replacen("<item", &format!(r#"<item transform="{turned}""#), 1),
@@ -490,8 +505,13 @@ pub fn rotate_objects(src: &Path, dest: &Path, turns: &[(String, Turn)]) -> anyh
     })
 }
 
-/// `rotate_objects` with every build item of the file turned the same way.
-pub fn rotate_all(src: &Path, dest: &Path, turn: Turn) -> anyhow::Result<()> {
+/// Every build item of the file (a mesh exported to a project) turned the same
+/// way from the mesh's own orientation at `scale`: OrcaSlicer turns an STL
+/// 180° around Z when it imports one (seen on 2.4.2, 2026-12-16), which the
+/// preview, showing the file as it is, doesn't do.
+/// With `centre`, the footprint's middle goes there (OrcaSlicer's arrange
+/// would turn the model around Z to fit it better, so it isn't used).
+pub fn rotate_all(src: &Path, dest: &Path, turn: Turn, scale: f64, centre: Option<(f64, f64)>) -> anyhow::Result<()> {
     let model = {
         let mut zip = open(src)?;
         read_text(&mut zip, "3D/3dmodel.model").unwrap_or_default()
@@ -500,7 +520,21 @@ pub fn rotate_all(src: &Path, dest: &Path, turn: Turn) -> anyhow::Result<()> {
     let mut ids: Vec<String> = item.captures_iter(&model).map(|c| c[1].to_string()).collect();
     ids.dedup();
     let turns: Vec<(String, Turn)> = ids.into_iter().map(|id| (id, turn)).collect();
-    rotate_objects(src, dest, &turns)
+    turn_items(src, dest, &turns, Some(scale), centre)
+}
+
+/// The transform with its translation moved so the footprint's middle is at `c`.
+fn centre_footprint(raw: &str, points: &[[f32; 3]], c: (f64, f64)) -> String {
+    let m: Vec<f64> = raw.split_whitespace().filter_map(|v| v.parse().ok()).collect();
+    if m.len() != 12 {
+        return raw.to_string();
+    }
+    let l: [f64; 9] = m[..9].try_into().unwrap();
+    let Some(e) = extent(&l, points) else { return raw.to_string() };
+    let mut parts: Vec<String> = raw.split_whitespace().map(str::to_string).collect();
+    parts[9] = format!("{:.6}", c.0 - (e[0] + e[3]) / 2.0);
+    parts[10] = format!("{:.6}", c.1 - (e[1] + e[4]) / 2.0);
+    parts.join(" ")
 }
 
 /// A 3MF transform ("m00 m01 m02 m10 … m32", points as rows: p·L + t) turned

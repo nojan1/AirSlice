@@ -283,13 +283,17 @@ screenshots).
   2026-12-15: 90°/45° turns, a 180° flip at the same height). **Orca's `--rotate`, `--rotate-x` and `--rotate-y` segfault**
   (bare STL, exported project, before or with `--export-3mf`; checked 2026-12-15), so a turned mesh
   (`MeshTransform::rotate_x/_y/_z`) is exported to a project first (`mesh-turned/`, with scale and orient), `threemf::rotate_all`
-  turns it, then it's sliced with `--orient 0 --arrange 1` (+ `--repetitions`). A pre-sliced file is sliced again. Nothing
+  turns it from scale × identity (Orca's STL import adds its own 180° turn around Z, which the preview doesn't show;
+  found 2026-12-16 when Anders's slice came out tipped the other way), and a single model is centred on the bed and sliced
+  with `--orient 0 --arrange 0`: Orca's arrange also turns objects around Z for a better fit. Copies/extras still use
+  `--arrange 1`, so their Z turn can change. A pre-sliced file is sliced again. Nothing
   checks overlaps or height before slicing: Orca's -102 or "Object conflicts … print-by-object" (a tipped object taller than
   the gantry clearance) says so.
 - Lay on face (PlatePreview `onLayFace`, button in the preview): a tap (< 6 px movement) raycasts `t.models`; meshes carry
   `userData.objectId` (null for a bare mesh), turned groups `userData.turned`. The face normal in world space is aligned to −Z
   (`setFromUnitVectors`) and premultiplied onto the group's quaternion, then read back as Euler "ZYX" → `Turn` / `rotate_x/_y/_z`
-  (free angles, rounded to 0.01°). Checked 2026-12-16 on Anders's STL: the preview and the G-code both 22 mm tall.
+  (free angles, rounded to 0.01°). The size under a turned mesh is measured from the turned points (a turned bounding box
+  overstated 66 × 66 × 55 as 91 × 91 × 107). Checked 2026-12-16 on Anders's STL: the preview and the G-code both 22 mm tall.
 - Following prints: `jobs::watch_prints` (every 5 s) matches the printer's
   `subtask_name` to `PrintStart::task_name()`; FINISH → finished, FAILED with
   0x0300400C → cancelled, other FAILED → failed, another task running → unknown.
