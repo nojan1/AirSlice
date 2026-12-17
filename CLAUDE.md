@@ -159,6 +159,14 @@ screenshots).
   (p/h/li text blocks); the frontend renders text only.
 - Printables: `POST api.printables.com/graphql/`, `getDownloadLink(id, printId, fileType,
   source: model_detail)`.
+- File links (`Source::Link`, `sources/direct.rs`): `parse_link` takes a known site's model page first, then a
+  site URL whose path ends in a model file (`files.printables.com/…/x.stl`), then any http(s) URL. Any address is
+  allowed, LAN included (a local tool; the API key is the permission). The name comes from the path, else
+  `Content-Disposition` from a GET whose body isn't read; `text/html` = "opens a web page". Dropbox `dl=1` and Google
+  Drive `drive.usercontent.google.com/download?…&confirm=t` rewrites. The UI and MCP (`upload_file` url, `print_file`
+  url) treat it like an upload: `jobs::create_from_file_link` downloads and reads it before answering; `POST jobs` /
+  quick-print download in the background as for sites. Reprint/"add from job" fetch it again from `model_url`. A
+  downgrade can't read `source: link`.
 - Bambu Studio projects carry values OrcaSlicer's CLI range check refuses (BS 2.8:
   `raft_first_layer_expansion` -1, `wall/sparse_infill/solid_infill_filament` 0,
   `tree_support_wall_count` -1). Orca prints `key: value not in range [..]` and exits

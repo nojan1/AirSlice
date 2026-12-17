@@ -88,9 +88,9 @@ fn tools() -> Value {
         }),
         json!({
             "name": "create_job", "title": "Download a model",
-            "description": "Start a job from a model link: AirSlice downloads the file and reads its plates. Returns the job; poll get_job until state is \"ready\" (or \"failed\"). Without file_id the best file or profile for the default printer is picked.",
+            "description": "Start a job from a model link (a MakerWorld, Printables or Thingiverse page, or a link straight to a 3MF, STL, OBJ, STEP or sliced .gcode.3mf file on any host): AirSlice downloads the file and reads its plates. Returns the job; poll get_job until state is \"ready\" (or \"failed\"). Without file_id the best file or profile for the default printer is picked.",
             "inputSchema": {"type": "object", "properties": {
-                "url": id("Link to the model page"),
+                "url": id("Link to the model page, or straight to the model file"),
                 "file_id": id("A file or print profile id from look_up_model"),
             }, "required": ["url"]},
             "annotations": {"openWorldHint": true},
@@ -167,9 +167,9 @@ fn tools() -> Value {
         }),
         json!({
             "name": "print_link", "title": "Print a link",
-            "description": "Everything in one call: download a model, slice it and start the print as soon as it's sliced, with the suggested trays. Returns the job; poll get_job for progress. Only with the person's word that the plate is clear.",
+            "description": "Everything in one call: download a model (a model page or a link straight to a file), slice it and start the print as soon as it's sliced, with the suggested trays. Returns the job; poll get_job for progress. Only with the person's word that the plate is clear.",
             "inputSchema": {"type": "object", "properties": {
-                "url": id("Link to the model page"),
+                "url": id("Link to the model page, or straight to the model file"),
                 "plate_is_clear": plate_clear,
                 "printer_id": id("Printer id; the default printer when omitted"),
                 "file_id": id("A file or print profile id from look_up_model"),
@@ -188,20 +188,21 @@ fn tools() -> Value {
         }),
         json!({
             "name": "upload_file", "title": "Upload a file",
-            "description": "Make a job from a file you have (e.g. a model you just designed), without printing: file_name + file_base64. Returns the job (state \"ready\" with its plates, or \"failed\" when the file can't be read). Then slice_job to check time, weight and cost, and print_job or queue_job once the person says so. For a model on MakerWorld, Printables or Thingiverse use create_job with the link instead.",
+            "description": "Make a job from a file, without printing: the file itself (file_name + file_base64, e.g. a model you just designed) or url, a link straight to the file on any host (a NAS, a file share, Dropbox, Google Drive; better for anything big). The file is downloaded before this returns. Returns the job (state \"ready\" with its plates, or \"failed\" when the file can't be read). Then slice_job to check time, weight and cost, and print_job or queue_job once the person says so. For a model page on MakerWorld, Printables or Thingiverse use create_job instead.",
             "inputSchema": {"type": "object", "properties": {
-                "file_name": id("The file name, ending in .3mf, .stl, .obj, .step or .gcode.3mf"),
+                "url": id("Link straight to a .3mf, .stl, .obj, .step or .gcode.3mf file"),
+                "file_name": id("With file_base64: the file name, ending in .3mf, .stl, .obj, .step or .gcode.3mf"),
                 "file_base64": id("The file's bytes, base64"),
-            }, "required": ["file_name", "file_base64"]},
+            }},
             "annotations": {"openWorldHint": false},
         }),
         json!({
             "name": "print_file", "title": "Print a file in chosen colours",
-            "description": "Start a print right away from a file, in the colours you name: slices with the chosen trays' filament and colour and starts as soon as it's sliced. The file is a model link (MakerWorld, Printables, Thingiverse), an earlier job (job_id, e.g. from list_jobs or list_prints), or the file itself (file_name + file_base64; a link is better for anything big). colors has one entry per filament of the file, in the file's order (a plain STL/OBJ/STEP has one): a colour name (\"red\", \"white PETG\"), a #RRGGBB code or a tray id from get_available_colors. Filaments left out keep the suggested tray. A colour that nothing loaded matches is refused instead of guessed. Returns the job and the trays chosen; poll get_job. Only with the person's word that the plate is clear.",
+            "description": "Start a print right away from a file, in the colours you name: slices with the chosen trays' filament and colour and starts as soon as it's sliced. The file is a model link (a MakerWorld, Printables or Thingiverse page, or a link straight to the file on any host), an earlier job (job_id, e.g. from list_jobs or list_prints), or the file itself (file_name + file_base64; a link is better for anything big). colors has one entry per filament of the file, in the file's order (a plain STL/OBJ/STEP has one): a colour name (\"red\", \"white PETG\"), a #RRGGBB code or a tray id from get_available_colors. Filaments left out keep the suggested tray. A colour that nothing loaded matches is refused instead of guessed. Returns the job and the trays chosen; poll get_job. Only with the person's word that the plate is clear.",
             "inputSchema": {"type": "object", "properties": {
                 "plate_is_clear": plate_clear,
                 "colors": {"type": "array", "items": {"type": ["string", "integer"]}, "description": "One per filament, in order: colour name, #RRGGBB or tray id"},
-                "url": id("Link to the model page"),
+                "url": id("Link to the model page, or straight to the model file"),
                 "file_id": id("With url: a file or print profile id from look_up_model"),
                 "job_id": id("An earlier job to print again"),
                 "file_name": id("With file_base64: the file name, ending in .3mf, .stl, .obj, .step or .gcode.3mf"),
@@ -518,9 +519,20 @@ async fn save_upload(state: &Shared, args: &Map<String, Value>) -> Result<crate:
     crate::jobs::create_upload(state, name, chunks).await.map_err(|e| format!("{e:#}"))
 }
 
+/// A link straight to a model file (not a model page).
+fn is_file_link(url: &str) -> bool {
+    crate::sources::parse_link(url).is_ok_and(|l| l.source == crate::models::Source::Link)
+}
+
 /// `upload_file`: the file becomes a job, nothing is sliced or printed.
 async fn upload_file(state: &Shared, args: &Map<String, Value>) -> Result<Value, String> {
-    let job = save_upload(state, args).await?;
+    let s = |k: &str| args.get(k).and_then(Value::as_str).map(str::trim).filter(|v| !v.is_empty());
+    let job = match (s("url"), s("file_base64")) {
+        (Some(_), Some(_)) => return Err("give either url or file_name + file_base64, not both".into()),
+        (Some(url), None) if is_file_link(url) => crate::jobs::create_from_file_link(state, url).await.map_err(|e| format!("{e:#}"))?,
+        (Some(_), None) => return Err("that's a model page, not a link to a file: use create_job for it".into()),
+        (None, _) => save_upload(state, args).await?,
+    };
     serde_json::to_value(&job).map_err(|e| e.to_string())
 }
 
@@ -554,23 +566,29 @@ async fn print_file(state: &Shared, args: &Map<String, Value>) -> Result<Value, 
     if !asked.is_empty() && !status.connected {
         return Err(format!("{} isn't connected, so its loaded colours aren't known. Is it switched on?", printer.name));
     }
-    // An upload or an earlier job: the file is here, so the colours can be
-    // checked against it before anything is sliced.
+    // An upload, a file link or an earlier job: the file is here (a file link
+    // is downloaded first), so the colours can be checked against it before
+    // anything is sliced.
+    let file_link = s("url").filter(|u| is_file_link(u));
     let existing = if s("file_base64").is_some() {
         Some(save_upload(state, args).await?)
+    } else if let Some(url) = file_link {
+        Some(jobs::create_from_file_link(state, url).await.map_err(|e| format!("{e:#}"))?)
     } else if args.contains_key("job_id") {
         let id = path_id(args, "job_id")?;
         Some(jobs::get_job(state, &id).await.ok_or("job not found")?)
     } else {
         None
     };
-    let upload_id = existing.as_ref().filter(|_| s("file_base64").is_some()).map(|j| j.id.clone());
+    let upload_id = existing.as_ref().filter(|_| s("file_base64").is_some() || file_link.is_some()).map(|j| j.id.clone());
     let saved = |e: String| match &upload_id {
         Some(id) => format!("{e} (the file is saved as job {id}: call again with job_id)"),
         None => e,
     };
     let inspection = match &existing {
-        Some(j) => Some(j.inspection.clone().ok_or_else(|| saved(j.error.clone().unwrap_or_else(|| "the file couldn't be read".into())))?),
+        // A file that didn't download or can't be read: nothing to call again with.
+        Some(j) if j.inspection.is_none() => return Err(j.error.clone().unwrap_or_else(|| "the file couldn't be read".into())),
+        Some(j) => j.inspection.clone(),
         None => None,
     };
     if let Some(i) = &inspection {

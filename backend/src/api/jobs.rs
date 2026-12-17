@@ -66,7 +66,7 @@ pub async fn collection(
 pub async fn resolve(State(state): State<Shared>, Json(body): Json<ResolveBody>) -> ApiResult<Json<ResolvedModel>> {
     let model = jobs::resolve(&state, &body.url).await.map_err(|e| {
         let msg = format!("{e:#}");
-        if msg.contains("Paste a") || msg.contains("Only MakerWorld") || msg.contains("Open a specific") {
+        if msg.contains("Paste a") || msg.contains("That link") || msg.contains("Open a specific") || msg.contains("valid link") {
             AppError::bad_request(msg)
         } else {
             AppError::bad_gateway(msg)

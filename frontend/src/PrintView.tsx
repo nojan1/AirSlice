@@ -137,6 +137,12 @@ function Intake({ sharedLink, onSharedConsumed, openJob, defaultPrinter, printer
     setBusy("resolve");
     try {
       const m = await api.post<ResolvedModel>("resolve", { url });
+      if (m.source === "link") {
+        // A link straight to a file has nothing to choose: it goes in like an upload.
+        const job = await api.post<Job>("jobs", { url: m.url, file_id: m.files[0]?.id });
+        openJob(job.id);
+        return;
+      }
       setModel(m);
     } catch (e) {
       setError((e as Error).message);
@@ -165,7 +171,7 @@ function Intake({ sharedLink, onSharedConsumed, openJob, defaultPrinter, printer
       const text = await navigator.clipboard.readText();
       const url = findModelLink(text);
       if (!url) {
-        setError(tr("The clipboard doesn't contain a MakerWorld, Printables or Thingiverse link."));
+        setError(tr("The clipboard doesn't contain a link."));
         return;
       }
       setLink(url);
@@ -208,7 +214,7 @@ function Intake({ sharedLink, onSharedConsumed, openJob, defaultPrinter, printer
       {!model && <NextPlateHint openJob={openJob} />}
       <form className="intake" onSubmit={submit}>
         <label className="field" style={{ marginBottom: 10 }}>
-          <span>{tr("Model link from MakerWorld, Printables or Thingiverse")}</span>
+          <span>{tr("Link to a model on MakerWorld, Printables or Thingiverse, or to a model file")}</span>
           <div className="intake-row">
             <input
               className="input grow"
@@ -320,7 +326,7 @@ function JobFlow({ id, printers, reset, openJob }: { id: string; printers: Print
             {job.plate_label ? `${job.plate_label[0].toUpperCase()}${job.plate_label.slice(1)}, ` : ""}
             {job.file.name}
           </p>
-          {job.source !== "upload" && job.model_url && (
+          {job.source !== "upload" && job.source !== "link" && job.model_url && (
             <p className="model-links small">
               <a href={`#/explore/model?u=${encodeURIComponent(job.model_url)}`}>
                 {job.source === "makerworld" ? tr("Other print profiles") : tr("Other files")}

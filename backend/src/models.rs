@@ -138,6 +138,8 @@ pub enum Source {
     Thingiverse,
     /// File uploaded from the phone/browser.
     Upload,
+    /// A link straight to a model file on any host (`sources::direct`).
+    Link,
     /// Not sent by AirSlice: started on the printer's screen, from a slicer
     /// on a computer or by another app, or imported from an older log. The
     /// print is in the history, but AirSlice has no file to print it again.

@@ -33,6 +33,7 @@ pub async fn resolve(state: &Shared, input: &str) -> anyhow::Result<ResolvedMode
             let token = thingiverse_token(state).await?;
             sources::thingiverse::resolve(&state.http, &link, &token).await?
         }
+        Source::Link => sources::direct::resolve(&state.http, &link.url).await?,
         Source::Upload | Source::External => bail!("not a link"),
     };
     state.cache_model(&cache_key, &model).await;
@@ -499,33 +500,25 @@ where
     get_job(state, &job.id).await.ok_or_else(|| anyhow!("job vanished"))
 }
 
-/// The title and file entry of an upload, if we can slice that kind of file.
-fn uploaded_file(file_name: &str) -> anyhow::Result<(String, ModelFile)> {
-    let ext = sources::extension(file_name);
-    if !sources::SLICEABLE.contains(&ext.as_str()) && ext != "gcode.3mf" {
-        bail!("upload a 3MF, STL, OBJ or STEP file");
+/// A link straight to a model file made into a job the way an upload is: the
+/// file is downloaded and read before this returns (the job may be `Failed`).
+pub async fn create_from_file_link(state: &Shared, url: &str) -> anyhow::Result<Job> {
+    let model = resolve(state, url).await?;
+    let file = match (model.source, model.files.first()) {
+        (Source::Link, Some(f)) => f.clone(),
+        _ => bail!("that's a model page, not a link to a file"),
+    };
+    let mut job = new_job(Source::Link, model.url.clone(), String::new(), model.title.clone(), None, file.clone());
+    job.push_log(format!("Downloading “{}” from {}", file.name, model.url));
+    insert_job(state, &job).await?;
+    if let Err(e) = download(state, &job.id, &model, &file).await {
+        fail(state, &job.id, &e).await;
     }
-    let title = std::path::Path::new(file_name)
-        .file_name()
-        .map(|n| n.to_string_lossy().to_string())
-        .unwrap_or_else(|| file_name.to_string());
-    let title = title.trim_end_matches(".gcode.3mf").trim_end_matches(&format!(".{ext}")).to_string();
-    Ok((title, ModelFile {
-        id: "upload".into(),
-        name: file_name.to_string(),
-        kind: if ext == "gcode.3mf" { "3mf".into() } else { ext.clone() },
-        size_bytes: None,
-        thumbnail: None,
-        printer: None,
-        compatible: vec![],
-        plates: None,
-        need_ams: None,
-        filaments: vec![],
-        download_type: None,
-        folder: None,
-        prediction_secs: None,
-        weight_g: None,
-    }))
+    get_job(state, &job.id).await.ok_or_else(|| anyhow!("job vanished"))
+}
+
+fn uploaded_file(file_name: &str) -> anyhow::Result<(String, ModelFile)> {
+    sources::model_file(file_name)
 }
 
 /// Write an uploaded stream to disk with the size cap. Returns the bytes written.
@@ -577,6 +570,7 @@ async fn fetch_file(state: &Shared, model: &ResolvedModel, file: &ModelFile, des
             let token = thingiverse_token(state).await?;
             sources::thingiverse::download(&state.http, &token, &file.id, dest).await?
         }
+        Source::Link => sources::direct::download(&state.http, &model.url, dest).await?,
         Source::Upload | Source::External => bail!("uploads are not downloaded"),
     })
 }

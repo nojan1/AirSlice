@@ -61,13 +61,16 @@ export const api = {
   },
 };
 
-/** Pull a supported model link out of shared text ("Look at this! https://…"). */
+/** Pull a model link out of shared text ("Look at this! https://…"): a model
+ * page on a site we know, else any web link (taken as a link to the file). */
 export function findModelLink(text: string | null | undefined): string | null {
   if (!text) return null;
   const match = text.match(/https?:\/\/[^\s"'<>]*(makerworld\.[a-z.]+|printables\.com|thingiverse\.com)[^\s"'<>]*/i);
   if (match) return match[0];
   const bare = text.match(/(makerworld\.[a-z.]+|(www\.)?printables\.com|(www\.)?thingiverse\.com)\/[^\s"'<>]+/i);
-  return bare ? `https://${bare[0]}` : null;
+  if (bare) return `https://${bare[0]}`;
+  const web = text.match(/https?:\/\/[^\s"'<>]+/i);
+  return web ? web[0].replace(/[).,]+$/, "") : null;
 }
 
 /** Running inside Home Assistant (add-on ingress panel). */

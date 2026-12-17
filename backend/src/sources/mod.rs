@@ -1,5 +1,6 @@
 //! Model sites we can import from.
 
+pub mod direct;
 pub mod html;
 pub mod makerworld;
 pub mod printables;
@@ -36,17 +37,65 @@ pub struct ParsedLink {
     pub url: String,
 }
 
-/// Find a supported model link in arbitrary text (share sheets often send
-/// "Check out this model! https://…").
+/// The title and file entry for a file of ours (an upload, a file link), if
+/// AirSlice can open that kind of file.
+pub fn model_file(file_name: &str) -> anyhow::Result<(String, ModelFile)> {
+    let ext = extension(file_name);
+    if !SLICEABLE.contains(&ext.as_str()) && ext != "gcode.3mf" {
+        bail!("upload a 3MF, STL, OBJ or STEP file");
+    }
+    let title = Path::new(file_name).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| file_name.to_string());
+    let title = title.trim_end_matches(".gcode.3mf").trim_end_matches(&format!(".{ext}")).to_string();
+    Ok((title, ModelFile {
+        id: "upload".into(),
+        name: file_name.to_string(),
+        kind: if ext == "gcode.3mf" { "3mf".into() } else { ext.clone() },
+        size_bytes: None,
+        thumbnail: None,
+        printer: None,
+        compatible: vec![],
+        plates: None,
+        need_ams: None,
+        filaments: vec![],
+        download_type: None,
+        folder: None,
+        prediction_secs: None,
+        weight_g: None,
+    }))
+}
+
+fn trim_word(w: &str) -> &str {
+    w.trim_matches(|c: char| c == '"' || c == '\'' || c == '<' || c == '>' || c == ')' || c == '(')
+}
+
+fn file_link(url: url::Url) -> ParsedLink {
+    ParsedLink { source: Source::Link, model_id: String::new(), profile_id: None, china: false, url: url.to_string() }
+}
+
+/// Find a model link in arbitrary text (share sheets often send "Check out
+/// this model! https://…"): a model page on a site we know, else any web
+/// link, taken as a link straight to the file.
 pub fn parse_link(input: &str) -> anyhow::Result<ParsedLink> {
-    let candidate = input
+    let site = input
         .split_whitespace()
-        .find(|w| w.contains("makerworld.") || w.contains("printables.com") || w.contains("thingiverse.com"))
-        .ok_or_else(|| anyhow!("Paste a MakerWorld, Printables or Thingiverse model link."))?;
-    let candidate = candidate.trim_matches(|c: char| c == '"' || c == '\'' || c == '<' || c == '>' || c == ')' || c == '(');
+        .find(|w| w.contains("makerworld.") || w.contains("printables.com") || w.contains("thingiverse.com"));
+    let Some(candidate) = site.map(trim_word) else {
+        let web = input.split_whitespace().map(trim_word).find(|w| {
+            let l = w.to_lowercase();
+            l.starts_with("http://") || l.starts_with("https://")
+        });
+        return match web.and_then(|w| url::Url::parse(w).ok()) {
+            Some(url) if url.host_str().is_some() => Ok(file_link(url)),
+            _ => bail!("Paste a model link from MakerWorld, Printables or Thingiverse, or a link to a 3MF, STL, OBJ or STEP file."),
+        };
+    };
     let with_scheme =
         if candidate.starts_with("http") { candidate.to_string() } else { format!("https://{candidate}") };
     let url = url::Url::parse(&with_scheme).context("That doesn't look like a valid link.")?;
+    // A site's own file link (files.printables.com/…/x.stl) is a file, not a page.
+    if direct::name_in_path(&url).is_some() {
+        return Ok(file_link(url));
+    }
     let host = url.host_str().unwrap_or("").to_lowercase();
     let path = url.path();
 
@@ -92,7 +141,7 @@ pub fn parse_link(input: &str) -> anyhow::Result<ParsedLink> {
             url: format!("https://www.thingiverse.com/thing:{model_id}"),
         });
     }
-    bail!("Only MakerWorld, Printables and Thingiverse links are supported for now.")
+    Ok(file_link(url))
 }
 
 /// Stream a URL to disk with a size cap. Returns bytes written.
@@ -202,10 +251,23 @@ mod tests {
 
     #[test]
     fn rejects_others() {
-        assert!(parse_link("https://cults3d.com/en/3d-model/x").is_err());
         assert!(parse_link("https://www.thingiverse.com/explore").is_err());
         assert!(parse_link("https://makerworld.com/en").is_err());
         assert!(parse_link("hello").is_err());
+        assert!(parse_link("nas.local/cube.stl").is_err());
+        assert!(parse_link("file:///etc/passwd").is_err());
+    }
+
+    #[test]
+    fn file_links() {
+        let l = parse_link("Here: http://192.168.1.5:8000/models/cube.stl").unwrap();
+        assert_eq!(l.source, Source::Link);
+        assert_eq!(l.url, "http://192.168.1.5:8000/models/cube.stl");
+        // Any other web link is taken as a file; resolving it checks.
+        assert_eq!(parse_link("https://cults3d.com/en/3d-model/x").unwrap().source, Source::Link);
+        let l = parse_link("https://files.printables.com/media/prints/1/stls/2_x/benchy.stl").unwrap();
+        assert_eq!(l.source, Source::Link);
+        assert_eq!(parse_link("https://www.printables.com/model/3161-3d-benchy").unwrap().source, Source::Printables);
     }
 
     #[test]

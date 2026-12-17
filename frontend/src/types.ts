@@ -1,4 +1,4 @@
-export type Source = "makerworld" | "printables" | "thingiverse" | "upload" | "external";
+export type Source = "makerworld" | "printables" | "thingiverse" | "upload" | "link" | "external";
 
 export interface FilamentInfo {
   type: string;
