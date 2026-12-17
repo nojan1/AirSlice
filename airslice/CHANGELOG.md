@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.14
+
+- MakerWorld print profiles show their own pictures, settings (layer height, walls, infill), rating, print count and the maker's notes under the picked profile, besides the model's.
+
 ## 0.4.13
 
 - Move objects on the plate: tap "Move" in the 3D preview and drag an object (or a single STL) where you want it. "Arrange" lays all objects out in rows in the middle of the plate ("Centre" for a single model). The slice keeps the placement. A warning shows when something sticks out past the plate.
