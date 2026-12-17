@@ -174,6 +174,41 @@ pub struct ModelFile {
     pub prediction_secs: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub weight_g: Option<f64>,
+    /// What the profile's own page says (MakerWorld): notes, pictures, settings.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub info: Option<ProfileInfo>,
+}
+
+/// A print profile's own description, pictures and numbers. MakerWorld
+/// profiles carry these besides the model's.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct ProfileInfo {
+    #[serde(default)]
+    pub description: Vec<TextBlock>,
+    /// The profile's pictures, then its plates'.
+    #[serde(default)]
+    pub images: Vec<String>,
+    /// Who made the profile, when not the model's designer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub author: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layer_height: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub walls: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub infill: Option<String>,
+    /// Average out of 5, and how many rated it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rating: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ratings: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub downloads: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prints: Option<u64>,
+    /// Unix seconds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub published_at: Option<i64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

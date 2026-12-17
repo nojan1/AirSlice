@@ -20,6 +20,22 @@ export interface ModelFile {
   /** What the source says the profile takes. */
   prediction_secs?: number | null;
   weight_g?: number | null;
+  /** The profile's own page (MakerWorld). */
+  info?: ProfileInfo | null;
+}
+
+export interface ProfileInfo {
+  description: { kind: string; text: string }[];
+  images: string[];
+  author?: string | null;
+  layer_height?: string | null;
+  walls?: string | null;
+  infill?: string | null;
+  rating?: number | null;
+  ratings?: number | null;
+  downloads?: number | null;
+  prints?: number | null;
+  published_at?: number | null;
 }
 
 export interface ResolvedModel {

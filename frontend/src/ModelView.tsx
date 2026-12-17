@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { api } from "./api";
-import type { Job, ModelFile, Printer, ResolvedModel } from "./types";
+import type { Job, ModelFile, Printer, ProfileInfo, ResolvedModel } from "./types";
 import { Notice, Spool, fmtDuration, fmtSize, remoteImg } from "./ui";
 import { money, roughCost, useCostSettings } from "./Trays";
 import { locale, tr } from "./i18n";
@@ -112,6 +112,7 @@ export function ModelPanel({ model, defaultPrinter, openJob }: { model: Resolved
                   printer={defaultPrinter}
                   printed={printed?.get(f.id) ?? 0}
                 />
+                {picked === f.id && f.info && <ProfilePanel info={f.info} />}
               </li>
             ))}
           </ul>
@@ -174,15 +175,55 @@ function Facts({ details: d }: { details: NonNullable<ResolvedModel["details"]> 
   );
 }
 
+/** The picked print profile's own pictures, settings and notes. */
+export function ProfilePanel({ info }: { info: ProfileInfo }) {
+  const facts: [string, string][] = [];
+  if (info.layer_height) facts.push([tr("Layer"), info.layer_height]);
+  if (info.walls) facts.push([tr("Walls"), info.walls]);
+  if (info.infill) facts.push([tr("Infill"), info.infill]);
+  if (info.rating != null) facts.push([tr("Rating"), `${info.rating.toLocaleString(locale, { maximumFractionDigits: 1 })} ★`]);
+  if (info.prints != null) facts.push([tr("Prints"), count(info.prints)]);
+  const extra = [
+    info.author ? tr("Profile by {0}", [info.author]) : null,
+    info.ratings ? (info.ratings === 1 ? tr("1 rating") : tr("{0} ratings", [info.ratings])) : null,
+    info.published_at ? tr("Published {0}", [new Date(info.published_at * 1000).toLocaleDateString(locale, { year: "numeric", month: "short", day: "numeric" })]) : null,
+  ].filter(Boolean);
+  return (
+    <section className="panel profile-info" aria-label={tr("About this profile")}>
+      <Gallery images={info.images} />
+      {facts.length > 0 && (
+        <div className="temps model-facts">
+          {facts.map(([k, v]) => (
+            <div key={k}>
+              <span>{k}</span>
+              <b className="num">{v}</b>
+            </div>
+          ))}
+        </div>
+      )}
+      {extra.length > 0 && <p className="faint small" style={{ margin: "6px 0 0" }}>{extra.join(" · ")}</p>}
+      {info.description.length > 0 && <Blocks blocks={info.description} fold={8} />}
+    </section>
+  );
+}
+
 /** The description as text blocks (never the site's HTML); long ones fold. */
 function Description({ summary, blocks }: { summary: string | null; blocks: { kind: string; text: string }[] }) {
-  const [open, setOpen] = useState(false);
-  const FOLD = 6;
-  const shown = open ? blocks : blocks.slice(0, FOLD);
   return (
     <section className="panel model-description">
       <h2 className="small">{tr("About this model")}</h2>
       {summary && <p className="model-summary">{summary}</p>}
+      <Blocks blocks={blocks} fold={6} />
+    </section>
+  );
+}
+
+/** Text blocks; long ones fold. */
+function Blocks({ blocks, fold }: { blocks: { kind: string; text: string }[]; fold: number }) {
+  const [open, setOpen] = useState(false);
+  const shown = open ? blocks : blocks.slice(0, fold);
+  return (
+    <div className="text-blocks">
       {groups(shown).map((g, i) =>
         g.kind === "li" ? (
           <ul key={i}>
@@ -196,12 +237,12 @@ function Description({ summary, blocks }: { summary: string | null; blocks: { ki
           <p key={i}>{g.items[0]}</p>
         ),
       )}
-      {blocks.length > FOLD && (
+      {blocks.length > fold && (
         <button type="button" className="linkish small" onClick={() => setOpen(!open)}>
           {open ? tr("Show less") : tr("Show all")}
         </button>
       )}
-    </section>
+    </div>
   );
 }
 

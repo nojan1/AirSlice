@@ -113,6 +113,7 @@ pub async fn resolve(client: &reqwest::Client, link: &ParsedLink) -> anyhow::Res
                 folder: f.get("folder").and_then(|p| p.as_str()).filter(|s| !s.is_empty()).map(str::to_string),
                 prediction_secs: None,
                 weight_g: None,
+            info: None,
             });
         }
     }

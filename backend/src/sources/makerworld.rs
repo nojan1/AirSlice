@@ -157,6 +157,7 @@ pub async fn resolve(client: &reqwest::Client, link: &ParsedLink, token: Option<
             folder: None,
             prediction_secs,
             weight_g,
+            info: profile_info(detail, inst, s(design.pointer("/designCreator/name")).as_deref()),
         });
     }
 
@@ -346,6 +347,57 @@ fn details(d: &Value) -> crate::models::ModelDetails {
     }
 }
 
+/// A profile's own notes, pictures, settings and counts, from the design's
+/// copy of the instance (the `/instances` list leaves them empty). None when
+/// it has nothing a page could show.
+fn profile_info(d: &Value, list: &Value, designer: Option<&str>) -> Option<crate::models::ProfileInfo> {
+    let text = |k: &str| [d, list].iter().find_map(|v| s(v.get(k)).filter(|t| !t.trim().is_empty()));
+    let description = text("summaryTranslated").or_else(|| text("summary")).map(|h| super::html::to_blocks(&h)).unwrap_or_default();
+    let mi = d.pointer("/extention/modelInfo").or_else(|| d.pointer("/extension/modelInfo"));
+    let mut images: Vec<String> = Vec::new();
+    let mut push = |v: Option<&Value>| {
+        if let Some(u) = s(v).filter(|u| !u.is_empty()) {
+            if !images.contains(&u) {
+                images.push(u);
+            }
+        }
+    };
+    for p in [d, list].iter().filter_map(|v| v.get("pictures")).filter_map(|p| p.as_array()).flatten() {
+        push(p.get("url"));
+    }
+    for p in mi.and_then(|m| m.get("auxiliaryPictures")).and_then(|p| p.as_array()).into_iter().flatten() {
+        push(p.get("url"));
+    }
+    for p in mi.and_then(|m| m.get("plates")).and_then(|p| p.as_array()).into_iter().flatten() {
+        push(p.pointer("/thumbnail/url").or_else(|| p.pointer("/top_picture/url")));
+    }
+    images.truncate(20);
+    let setting = |k: &str| mi.and_then(|m| m.pointer(&format!("/projectSettings/{k}"))).and_then(|v| s(Some(v))).filter(|v| !v.trim().is_empty());
+    let num = |k: &str| [d, list].iter().find_map(|v| v.get(k).and_then(|n| n.as_u64()));
+    let ratings = num("ratingCount").filter(|n| *n > 0);
+    let rating = ratings.and_then(|n| d.get("ratingScoreTotal").and_then(|t| t.as_f64()).map(|t| ((t / n as f64) * 10.0).round() / 10.0));
+    let author = d
+        .pointer("/instanceCreator/name")
+        .or_else(|| list.pointer("/creator/name"))
+        .and_then(|v| s(Some(v)))
+        .filter(|a| Some(a.as_str()) != designer);
+    let info = crate::models::ProfileInfo {
+        description,
+        images: images.into_iter().map(thumb).collect(),
+        author,
+        layer_height: setting("layerHeight").map(|v| format!("{v} mm")),
+        walls: setting("wallLoops"),
+        infill: setting("sparseInfillDensity"),
+        rating,
+        ratings,
+        downloads: num("downloadCount"),
+        prints: num("printCount"),
+        published_at: text("publishTime").or_else(|| text("createTime")).and_then(|t| t.parse::<jiff::Timestamp>().ok()).map(|t| t.as_second()),
+    };
+    // Counts alone come with every profile; only text or pictures make a page.
+    (!info.description.is_empty() || !info.images.is_empty()).then_some(info)
+}
+
 /// The instance id behind a print profile, from a design's `instances`.
 /// Jobs store the profile id only.
 fn instance_id(design: &Value, profile_id: &str) -> Option<String> {
@@ -456,6 +508,38 @@ mod tests {
         assert_eq!((x.tags, x.categories), (vec!["box".to_string()], vec!["Organizers".to_string()]));
         assert_eq!((x.likes, x.prints, x.downloads, x.collections), (Some(459), Some(299), Some(591), Some(946)));
         assert_eq!(x.published_at, Some(1719742263));
+    }
+
+    #[test]
+    fn reads_profile_info() {
+        let d = serde_json::json!({
+            "summary": "<ul><li>0.2mm layer</li><li>infill first</li></ul>",
+            "pictures": [{"url": "https://makerworld.bblmw.com/a.jpg"}, {"url": "https://makerworld.bblmw.com/a.jpg"}],
+            "extention": {"modelInfo": {
+                "projectSettings": {"layerHeight": "0.2", "wallLoops": "2", "sparseInfillDensity": "15%"},
+                "auxiliaryPictures": [],
+                "plates": [{"thumbnail": {"url": "https://makerworld.bblmw.com/plate_1.png"}}]
+            }},
+            "instanceCreator": {"name": "Someone"},
+            "ratingScoreTotal": 81, "ratingCount": 17, "downloadCount": 253, "printCount": 139,
+            "publishTime": "2024-10-13T09:30:06Z"
+        });
+        let i = profile_info(&d, &serde_json::json!({}), Some("Designer")).unwrap();
+        assert_eq!(i.description.len(), 2);
+        assert_eq!(i.images.len(), 2);
+        assert!(i.images[1].contains("plate_1.png"));
+        assert_eq!(i.author.as_deref(), Some("Someone"));
+        assert_eq!(i.layer_height.as_deref(), Some("0.2 mm"));
+        assert_eq!(i.walls.as_deref(), Some("2"));
+        assert_eq!(i.infill.as_deref(), Some("15%"));
+        assert_eq!(i.rating, Some(4.8));
+        assert_eq!(i.prints, Some(139));
+        assert_eq!(i.published_at, Some(1728811806));
+        // The designer's own profile doesn't repeat the name.
+        assert_eq!(profile_info(&d, &serde_json::json!({}), Some("Someone")).unwrap().author, None);
+        // Nothing to show: no page.
+        let bare = serde_json::json!({"summary": "", "extention": {"modelInfo": {"projectSettings": {"layerHeight": "0.2"}}}, "printCount": 3});
+        assert_eq!(profile_info(&bare, &serde_json::json!({}), None), None);
     }
 
     #[test]

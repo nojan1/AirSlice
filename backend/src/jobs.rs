@@ -525,6 +525,7 @@ fn uploaded_file(file_name: &str) -> anyhow::Result<(String, ModelFile)> {
         folder: None,
         prediction_secs: None,
         weight_g: None,
+        info: None,
     }))
 }
 
@@ -2941,6 +2942,7 @@ mod tests {
             folder: None,
             prediction_secs: None,
             weight_g: None,
+            info: None,
         };
         let mut kept = new_job(Source::Makerworld, "u".into(), "m".into(), "kept".into(), None, file.clone());
         let mut lost = new_job(Source::Makerworld, "u".into(), "m".into(), "lost".into(), None, file);
