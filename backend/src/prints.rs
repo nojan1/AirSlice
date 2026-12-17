@@ -51,6 +51,7 @@ fn external_file(name: &str) -> ModelFile {
         folder: None,
         prediction_secs: None,
         weight_g: None,
+            info: None,
     }
 }
 

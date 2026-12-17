@@ -155,6 +155,9 @@ screenshots).
   MakerWorld design JSON (`summaryTranslated`/`summary` + designer footer HTML,
   `designExtension.design_pictures`/`real_pictures`, tags, categories, counts, license,
   createTime; per profile `prediction`/`weight` from the design's own instance copy);
+  per profile `ModelFile::info` (`makerworld::profile_info`: `summary`/`summaryTranslated`, `pictures`,
+  `auxiliaryPictures`, plate thumbnails, `projectSettings`, `instanceCreator`, rating = `ratingScoreTotal`/`ratingCount`)
+  also from the design's copy, since `/instances` hits leave them empty; `ProfilePanel` under the picked profile;
   Printables a separate `ModelDetails` GraphQL query. HTML → `sources::html::to_blocks`
   (p/h/li text blocks); the frontend renders text only.
 - Printables: `POST api.printables.com/graphql/`, `getDownloadLink(id, printId, fileType,

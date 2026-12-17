@@ -61,6 +61,7 @@ pub fn model_file(file_name: &str) -> anyhow::Result<(String, ModelFile)> {
         folder: None,
         prediction_secs: None,
         weight_g: None,
+        info: None,
     }))
 }
 

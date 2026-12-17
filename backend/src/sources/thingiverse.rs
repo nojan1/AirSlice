@@ -73,6 +73,7 @@ fn to_model(link: &ParsedLink, thing: &Value, files: &Value) -> ResolvedModel {
             folder: None,
             prediction_secs: None,
             weight_g: None,
+            info: None,
         });
     }
     out.sort_by_key(|f| (f.kind != "3mf", f.name.to_lowercase()));

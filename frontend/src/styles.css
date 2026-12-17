@@ -781,6 +781,13 @@ a.pc-job-title:hover { text-decoration: underline; }
 .gallery img:only-child { max-width: 100%; width: 100%; }
 .model-facts { margin-top: 12px; }
 .model-description { margin-top: 16px; }
+.profile-info { margin: -2px 0 10px; padding: 12px; }
+.profile-info .gallery img { height: 180px; }
+.profile-info .model-facts { margin-top: 0; }
+.profile-info .text-blocks { margin-top: 10px; }
+.profile-info h3 { font-size: 15px; margin: 14px 0 4px; }
+.profile-info p, .profile-info li { line-height: 1.5; margin: 0 0 8px; white-space: pre-line; overflow-wrap: anywhere; }
+.profile-info ul { margin: 0 0 8px; padding-left: 20px; }
 .model-description h2 { margin: 0 0 8px; }
 .model-description h3 { font-size: 15px; margin: 14px 0 4px; }
 .model-description p, .model-description li { line-height: 1.5; margin: 0 0 8px; white-space: pre-line; overflow-wrap: anywhere; }
